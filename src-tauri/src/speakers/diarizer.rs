@@ -33,6 +33,7 @@ pub fn diarize(path: &Path, pcm: &[f32], cancel: &CancelToken) -> Result<Outcome
         &ModelOptions {
             backend: Backend::Cpu,
             device: None,
+            ..Default::default()
         },
     )
     .map_err(|e| anyhow!("Failed to load the speaker model: {e}"))?;
