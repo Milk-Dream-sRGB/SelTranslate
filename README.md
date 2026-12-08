@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
-  <a href="https://github.com/cjpais/Handy"><img src="https://img.shields.io/badge/based%20on-Handy%200.10.0-blue" alt="Based on Handy"></a>
+  <a href="https://github.com/cjpais/Handy"><img src="https://img.shields.io/badge/based%20on-Handy%200.10.3-blue" alt="Based on Handy"></a>
   <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS-lightgrey" alt="Platforms">
 </p>
 
