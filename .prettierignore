@@ -19,3 +19,6 @@ src-tauri/src/catalog/catalog.json
 # Misc
 .DS_Store
 *.log
+
+# Third-party code kept as published (see src-tauri/vendor/*/SELTRANSLATE.md)
+src-tauri/vendor/
