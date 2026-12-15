@@ -29,6 +29,32 @@ A current CUDA build with RTX 50 series support (sm_120). Build
 NVIDIA only, like the translation engine. A large piece of work: needs its
 own design first.
 
+## 2a. Timestamps in the `--transcribe-file` CLI
+
+For video and podcast editing (DaVinci Resolve): word and phrase timings to
+place markers, cut filler words and mute single words. Today `--json` returns
+only `"text"` (`src-tauri/src/cli.rs`). Do it together with CUDA (item 2).
+
+1. `--timestamps` (with `--json`) adds `"segments"`:
+   `[{"start": 12.34, "end": 15.80, "text": "..."}]`, seconds from the start
+   of the file.
+2. `--word-timestamps` adds `"words"`: `[{"start", "end", "text"}]` where the
+   model supports it (whisper-family via transcribe-cpp word/token
+   timestamps).
+3. `--srt` and `--vtt`: a file next to the input, or the path given with
+   `--out`.
+4. Long audio is still chunked at pauses, but times count from the start of
+   the whole file (add each chunk's offset), not from the start of the chunk.
+5. A model without timings (GigaAM, for example): a clear error, or segments
+   without words; never silence.
+6. Accept any file that symphonia/ffmpeg can read (mp4, m4a…), not only
+   16 kHz mono WAV, so nothing has to be cut by hand.
+
+Minimal diff to upstream: new code in separate files, only registration in
+shared ones. Afterwards update the owner's batch script and the
+transcribe-video skill (outside this repository) so their `.txt` output
+carries timecodes.
+
 ## 3. Manual text-length threshold for translation
 
 A setting for how much text goes to the small translation model before the
