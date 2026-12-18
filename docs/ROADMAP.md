@@ -1,8 +1,8 @@
 # SelTranslate roadmap
 
-Planned work, in order. Status as of 2026-12-18 (version 0.1.1, working toward 0.2.0).
+Planned work, in order. Status as of 2026-12-19 (version 0.2.0).
 
-## 1. A separate model for file transcription
+## 1. A separate model for file transcription [Done in 0.2.0]
 
 Today file transcription (`src-tauri/src/transcription_jobs.rs`) uses the
 dictation model. Goal: use a dedicated speech model for files without
@@ -25,14 +25,11 @@ switching the dictation model.
 - First read Handy's file queue code and write a plan by files and
   functions, then implement.
 
-## 2. Native CUDA for transcription
+## 2. Native CUDA for transcription [Done in 0.2.0]
 
-A current CUDA build with RTX 50 series support (sm_120). Build
-`ggml-cuda.dll` in CI and ship the libraries as a separate download for
-NVIDIA only, like the translation engine. A large piece of work: needs its
-own design first.
+Built `ggml-cuda.dll` for `transcribe-cpp` 0.6.0 on CUDA 13.4 with RTX 50 series support (`sm_120`), shipped as a separate downloadable package (`transcribe-cuda-0.6.0` non-latest release) with automatic CUDA -> Vulkan -> CPU fallback and UI management in Settings -> Advanced.
 
-## 2a. Agent-first `--transcribe-file` CLI with timestamps and media formats
+## 2a. Agent-first `--transcribe-file` CLI with timestamps and media formats [Done in 0.2.0]
 
 Standalone task (does not have to wait for item 2 CUDA, though they
 complement each other) with **Agent-First CLI** priority: a dense,
@@ -67,13 +64,13 @@ shared ones. Afterwards update the owner's batch script and the
 transcribe-video skill (outside this repository) so their `.txt` output
 carries timecodes.
 
-## 3. Manual text-length threshold for translation
+## 3. Manual text-length threshold for translation [Done in 0.2.0]
 
 A setting in Settings -> Translate for the character limit up to which Auto
 mode uses the small Fast (4B) model before switching to the large Quality
 (12B) model.
 
-## 4. handy-keys upstream
+## 4. handy-keys upstream [0.3.6 vendored in 0.2.0; awaiting upstream merge]
 
 The Windows stuck-key fix lives in `src-tauri/vendor/handy-keys` (see
 `SELTRANSLATE.md` there).
@@ -81,8 +78,8 @@ The Windows stuck-key fix lives in `src-tauri/vendor/handy-keys` (see
 - Upstream PR [`handy-computer/handy-keys#46`](https://github.com/handy-computer/handy-keys/pull/46)
   (branch `windows-key-release-follows-press`) was submitted on 2026-12-15 and
   is awaiting maintainer review.
-- Move the vendored copy to handy-keys 0.3.6 (macOS fixes) with the same
-  Windows patch preserved.
+- [Done in 0.2.0] Moved the vendored copy to handy-keys 0.3.6 (macOS fixes)
+  with the same Windows patch preserved.
 - Once upstream releases the fix: delete the vendored copy and its
   `[patch.crates-io]` line.
 
