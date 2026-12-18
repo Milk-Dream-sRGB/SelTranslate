@@ -526,6 +526,24 @@ impl TranscriptionManager {
         let _ = self.unload_model();
     }
 
+    /// Whether the optional CUDA backend has fallen back to Vulkan in this run.
+    pub fn is_cuda_unavailable(&self) -> bool {
+        self.engine.is_cuda_unavailable()
+    }
+
+    /// Unload the active model and wait for the worker process to exit so
+    /// Windows releases any open DLL handles (e.g. before replacing CUDA DLLs).
+    pub fn unload_and_wait(&self) {
+        self.begin_unload().wait();
+    }
+
+    /// Clear CUDA paths and wait for any active worker to exit before
+    /// uninstalling the CUDA package directory.
+    pub fn disable_cuda_and_wait_unload(&self) {
+        self.engine.set_cuda_paths(None);
+        self.begin_unload().wait();
+    }
+
     fn now_ms() -> u64 {
         SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)

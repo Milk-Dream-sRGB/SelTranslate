@@ -1273,6 +1273,62 @@ async translateSetupDeleteModels() : Promise<Result<null, string>> {
 async translateOpenSettings() : Promise<void> {
     await TAURI_INVOKE("translate_open_settings");
 },
+async transcribeCudaPlan() : Promise<Result<TranscribeCudaPlan, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("transcribe_cuda_plan") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async transcribeCudaInstall() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("transcribe_cuda_install") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async transcribeCudaCancel() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("transcribe_cuda_cancel") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async transcribeCudaDiscard() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("transcribe_cuda_discard") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async transcribeCudaSetEnabled(enabled: boolean) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("transcribe_cuda_set_enabled", { enabled }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async transcribeCudaUninstall() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("transcribe_cuda_uninstall") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async transcribeCudaDismissError() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("transcribe_cuda_dismiss_error") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getHistoryEntries(cursor: number | null, limit: number | null) : Promise<Result<PaginatedHistory, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_history_entries", { cursor, limit }) };
@@ -1963,6 +2019,12 @@ export type SetupProgress = { item: string; phase: Phase; item_done: number; ite
  */
 attempt: number }
 export type SetupStateView = { state: "idle" } | { state: "running"; progress: SetupProgress } | { state: "error"; item: string; kind: ErrorKind; message: string }
+export type TranscribeCudaDone = { cuda_devices: string[] }
+export type TranscribeCudaErrorEvent = { item: string; kind: ErrorKind; message: string }
+export type TranscribeCudaPhase = "downloading" | "verifying" | "extracting" | "checking_engine" | "retrying"
+export type TranscribeCudaPlan = { supported: boolean; package_configured: boolean; nvidia: boolean; gpu_name: string | null; gpu_vram_mib: number | null; installed: boolean; enabled: boolean; cuda_fallback_active: boolean; reuses_translate_cudart: boolean; download_total_bytes: number; required_space_bytes: number; free_space_bytes: number | null; partial_bytes: number; installed_bytes: number; transcribe_version: string; state: TranscribeCudaStateView }
+export type TranscribeCudaProgress = { item: string; phase: TranscribeCudaPhase; item_done: number; item_total: number; overall_done: number; overall_total: number; bytes_per_sec: number; eta_secs: number | null; retry_in_secs: number | null; attempt: number }
+export type TranscribeCudaStateView = { state: "idle" } | { state: "running"; progress: TranscribeCudaProgress } | { state: "error"; item: string; kind: ErrorKind; message: string }
 /**
  * How the transcribe shortcut's key events drive a recording.
  */

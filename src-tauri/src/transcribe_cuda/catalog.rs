@@ -66,6 +66,17 @@ pub fn downloads_dir(app_data: &Path) -> PathBuf {
     app_data.join("transcribe").join("downloads")
 }
 
+/// Resumable `.partial` file path for a given archive filename.
+pub fn partial_path(app_data: &Path, file_name: &str) -> PathBuf {
+    downloads_dir(app_data).join(format!("{file_name}.partial"))
+}
+
+/// The pinned CUDA 13.4 runtime archive shared with the translation setup catalog.
+pub fn cudart_item() -> &'static crate::translate::setup::catalog::Item {
+    crate::translate::setup::catalog::item(crate::translate::setup::catalog::ENGINE_CUDART)
+        .expect("ENGINE_CUDART catalog entry")
+}
+
 /// Folder where the translation CUDA 13.4 engine stores its runtime DLLs, if installed.
 pub fn translate_cudart_dir(app_data: &Path) -> PathBuf {
     engine_dir(app_data, EngineFlavor::Cuda)

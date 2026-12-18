@@ -675,6 +675,13 @@ pub fn run(cli_args: CliArgs) {
             translate::setup::translate_setup_delete_unused_engine,
             translate::setup::translate_setup_delete_models,
             translate::setup::translate_open_settings,
+            transcribe_cuda::transcribe_cuda_plan,
+            transcribe_cuda::transcribe_cuda_install,
+            transcribe_cuda::transcribe_cuda_cancel,
+            transcribe_cuda::transcribe_cuda_discard,
+            transcribe_cuda::transcribe_cuda_set_enabled,
+            transcribe_cuda::transcribe_cuda_uninstall,
+            transcribe_cuda::transcribe_cuda_dismiss_error,
             commands::history::get_history_entries,
             commands::history::toggle_history_entry_saved,
             commands::history::get_audio_file_path,
@@ -820,6 +827,7 @@ pub fn run(cli_args: CliArgs) {
         .manage(hotkeys_pause::HotkeysPaused::default())
         .manage(Arc::new(translate::llama_server::LlamaServer::default()))
         .manage(translate::setup::SetupState::default())
+        .manage(transcribe_cuda::TranscribeCudaState::default())
         .manage(notices::NoticeStore::default())
         .setup(move |app| {
             #[cfg(target_os = "windows")]
