@@ -33,7 +33,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_specta::Event;
-use transcribe_cpp::{Backend, RunOptions, Task, Transcript};
+use transcribe_cpp::{Backend, RunOptions, Task, TimestampKind, Transcript};
 
 mod chunked;
 mod job;
@@ -810,6 +810,12 @@ impl TranscriptionManager {
         self.engine.loaded().map(|info| info.backend)
     }
 
+    /// Runtime metadata and capabilities of the currently-loaded engine, or
+    /// `None` when no model is loaded.
+    pub fn loaded_info(&self) -> Option<LoadedInfo> {
+        self.engine.loaded()
+    }
+
     /// Whether a file job is queued or running, which holds the model.
     pub fn job_active(&self) -> bool {
         self.job_active.load(Ordering::Acquire)
@@ -1011,6 +1017,108 @@ impl TranscriptionManager {
     /// a file from the CLI.
     pub fn transcribe(&self, audio: Vec<f32>) -> Result<String> {
         Ok(self.complete(Instant::now(), audio, None)?.text)
+    }
+
+    /// SelTranslate CLI: transcribe a whole clip while preserving chunk start
+    /// offsets, per-chunk `Transcript`s (segments/words/tokens), and loaded
+    /// device/capability metadata. When `keep_loaded` is true, skips
+    /// `maybe_unload_immediately` so batch runs keep the model hot in VRAM.
+    pub fn transcribe_detailed(
+        &self,
+        audio: Vec<f32>,
+        timestamps: TimestampKind,
+        language_override: Option<&str>,
+        keep_loaded: bool,
+    ) -> Result<DetailedBatchOutcome> {
+        let mark = self.engine.cancel_mark();
+        self.touch_activity();
+
+        {
+            let mut is_loading = self.is_loading.lock().unwrap();
+            while *is_loading {
+                is_loading = self.loading_condvar.wait(is_loading).unwrap();
+            }
+        }
+        let Some(info) = self.engine.loaded() else {
+            return Err(anyhow::anyhow!("Model is not loaded for transcription."));
+        };
+
+        if audio.is_empty() {
+            if !keep_loaded {
+                self.maybe_unload_immediately("empty audio");
+            }
+            return Ok(DetailedBatchOutcome {
+                text: String::new(),
+                language: None,
+                chunks: Vec::new(),
+                loaded_info: info,
+            });
+        }
+
+        let mut settings = get_settings(&self.app_handle);
+        if let Some(lang) = language_override {
+            let trimmed = lang.trim();
+            if !trimmed.is_empty() {
+                settings.selected_language = trimmed.to_string();
+            }
+        }
+        let active_model = self
+            .get_current_model()
+            .unwrap_or_else(|| settings.selected_model.clone());
+        let plan = self.language_plan(&settings, &active_model, &info);
+        let mut setup = self.setup_for(&info, &settings, &plan, &audio);
+        setup.run_options.timestamps = timestamps;
+
+        let (chunks, setup) =
+            match batch_decode(ModelTraits::of(&info), settings.long_form_chunking) {
+                BatchDecode::Chunked => ChunkedDecode::decode_clip_with_offsets(
+                    self,
+                    mark,
+                    ChunkSetup::Ready(Box::new(setup)),
+                    audio,
+                    &active_model,
+                    settings.vad_backend,
+                )
+                .map_err(engine_error)?,
+                BatchDecode::Whole => {
+                    let transcript = self
+                        .run_batch(mark, audio, &setup.run_options, &active_model)
+                        .map_err(engine_error)?;
+                    (vec![(0i64, transcript)], setup)
+                }
+            };
+
+        let model_detected_language = agreed_language_pairs(&chunks);
+        let raw_text = if chunks.len() == 1 {
+            chunks[0].1.text.clone()
+        } else {
+            chunking::join_transcripts(
+                &chunks
+                    .iter()
+                    .map(|(_, t)| t.text.as_str())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let spoken_language = setup.spoken_language(model_detected_language.as_deref());
+        let final_text = finish_text(
+            RunOutcome {
+                setup,
+                text: raw_text,
+                model_detected_language,
+            },
+            &settings,
+        );
+
+        if !keep_loaded {
+            self.maybe_unload_immediately("transcription");
+        }
+
+        Ok(DetailedBatchOutcome {
+            text: final_text,
+            language: Some(spoken_language),
+            chunks,
+            loaded_info: info,
+        })
     }
 
     /// Transcribe a finished recording: what its live decode produced, or a
@@ -1282,6 +1390,9 @@ impl TranscriptionManager {
                 if echoes_vocabulary(&transcript.text, &run_options.vocabulary) {
                     info!("The model returned the custom words, not speech; dropping them");
                     transcript.text.clear();
+                    transcript.segments.clear();
+                    transcript.words.clear();
+                    transcript.tokens.clear();
                 }
                 transcript
             })
@@ -1302,6 +1413,15 @@ pub struct Transcription {
     /// The language it ran in and how that was chosen; `None` when there was
     /// no audio to run.
     pub language: Option<LanguageDecision>,
+}
+
+/// Detailed result returned by [`TranscriptionManager::transcribe_detailed`]
+/// for headless CLI output (timestamps, subtitles, and GPU diagnostics).
+pub struct DetailedBatchOutcome {
+    pub text: String,
+    pub language: Option<LanguageDecision>,
+    pub chunks: Vec<(i64, Transcript)>,
+    pub loaded_info: LoadedInfo,
 }
 
 /// What one transcription decoded (live or in batch), with how its runs were
@@ -1483,6 +1603,14 @@ fn agreed_language(transcripts: &[Transcript]) -> Option<String> {
         .next()
         .flatten()
         .filter(|first| detected.all(|language| language.as_ref() == Some(first)))
+}
+
+fn agreed_language_pairs(chunks: &[(i64, Transcript)]) -> Option<String> {
+    let mut detected = chunks.iter().map(|(_, t)| t.language.as_deref());
+    let first = detected.next().flatten()?;
+    detected
+        .all(|language| language == Some(first))
+        .then(|| first.to_string())
 }
 
 fn emit_stream_text(app_handle: &AppHandle, committed: &str, tentative: &str) {
@@ -1921,6 +2049,11 @@ pub fn report_compute_devices(tm: &TranscriptionManager) {
         ),
         Err(e) => warn!("transcribe-cpp compute devices are unavailable: {}", e),
     }
+}
+
+/// Structured list of transcribe-cpp compute devices for `--list-devices --json`.
+pub fn list_compute_devices(tm: &TranscriptionManager) -> Result<Vec<DeviceInfo>> {
+    transcribe_compute_devices(&tm.engine)
 }
 
 /// Human-readable list of the transcribe-cpp compute devices, for the

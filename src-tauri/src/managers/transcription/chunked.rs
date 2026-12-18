@@ -51,6 +51,8 @@ pub(super) struct ChunkedDecode<'a> {
     model_id: String,
     chunker: Chunker,
     transcripts: Vec<Transcript>,
+    chunk_offsets_ms: Vec<i64>,
+    decoded_samples: usize,
     /// The first run that failed or was cancelled; nothing more is decoded
     /// after it.
     failure: Option<EngineError>,
@@ -73,6 +75,8 @@ impl<'a> ChunkedDecode<'a> {
             model_id: model_id.to_string(),
             chunker: Chunker::new(Box::new(move || create_detector(backend, &app_handle))),
             transcripts: Vec::new(),
+            chunk_offsets_ms: Vec::new(),
+            decoded_samples: 0,
             failure: None,
         }
     }
@@ -89,6 +93,21 @@ impl<'a> ChunkedDecode<'a> {
         let mut decode = Self::new(tm, mark, setup, model_id, backend);
         decode.push(audio);
         decode.finish()
+    }
+
+    /// Like [`decode_clip`](Self::decode_clip), also returning each chunk's
+    /// start offset in milliseconds from the beginning of the audio.
+    pub(super) fn decode_clip_with_offsets(
+        tm: &'a TranscriptionManager,
+        mark: CancelMark,
+        setup: ChunkSetup,
+        audio: Vec<f32>,
+        model_id: &str,
+        backend: VadBackend,
+    ) -> Result<(Vec<(i64, Transcript)>, RunSetup), EngineError> {
+        let mut decode = Self::new(tm, mark, setup, model_id, backend);
+        decode.push(audio);
+        decode.finish_with_offsets()
     }
 
     /// Samples pushed so far.
@@ -118,7 +137,16 @@ impl<'a> ChunkedDecode<'a> {
 
     /// Decodes what is left. Every chunk's transcript in order and the setup
     /// they ran with, or the run that failed or was cancelled.
-    pub(super) fn finish(mut self) -> Result<(Vec<Transcript>, RunSetup), EngineError> {
+    pub(super) fn finish(self) -> Result<(Vec<Transcript>, RunSetup), EngineError> {
+        self.finish_with_offsets()
+            .map(|(pairs, setup)| (pairs.into_iter().map(|(_, t)| t).collect(), setup))
+    }
+
+    /// Like [`finish`](Self::finish), preserving each chunk's start offset in
+    /// milliseconds from the beginning of the audio.
+    pub(super) fn finish_with_offsets(
+        mut self,
+    ) -> Result<(Vec<(i64, Transcript)>, RunSetup), EngineError> {
         if self.failure.is_none() {
             let chunks = self.chunker.finish();
             self.decode(chunks);
@@ -138,7 +166,12 @@ impl<'a> ChunkedDecode<'a> {
         let ChunkSetup::Ready(setup) = self.setup else {
             unreachable!("resolved above")
         };
-        Ok((self.transcripts, *setup))
+        let pairs = self
+            .chunk_offsets_ms
+            .into_iter()
+            .zip(self.transcripts)
+            .collect();
+        Ok((pairs, *setup))
     }
 
     fn decode(&mut self, chunks: Vec<Vec<f32>>) {
@@ -146,9 +179,11 @@ impl<'a> ChunkedDecode<'a> {
             if self.failure.is_some() {
                 return;
             }
+            let offset_ms = (self.decoded_samples as i64 * 1000) / 16_000;
+            let chunk_samples = chunk.len();
             // The first chunk picks the language for every chunk.
             let run_options = self.setup.resolve(self.tm, &chunk).run_options.clone();
-            let audio_secs = chunk.len() as f64 / 16_000.0;
+            let audio_secs = chunk_samples as f64 / 16_000.0;
             let started = Instant::now();
             match self
                 .tm
@@ -156,6 +191,8 @@ impl<'a> ChunkedDecode<'a> {
             {
                 Ok(transcript) => {
                     self.transcripts.push(transcript);
+                    self.chunk_offsets_ms.push(offset_ms);
+                    self.decoded_samples += chunk_samples;
                     // Real-time factor: audio seconds decoded per second of
                     // wall clock. Floored so a near-instant decode reports a
                     // large factor instead of infinity.
