@@ -4,9 +4,8 @@ name: "SelTranslate CUDA Build"
 # version pinned in `src-tauri/Cargo.toml`, targeting CUDA 13.4 with native
 # RTX 50 series (`120a-real` / `sm_120`) support.
 #
-# Runs automatically on PRs that touch this workflow file (artifact only,
-# never publishes), or manually via workflow_dispatch (with optional upload to
-# the non-latest `transcribe-cuda-<version>` GitHub release).
+# Runs manually via workflow_dispatch (with optional upload to the non-latest
+# `transcribe-cuda-<version>` GitHub release).
 on:
   workflow_dispatch:
     inputs:
@@ -20,10 +19,6 @@ on:
         required: false
         default: false
         type: boolean
-  pull_request:
-    branches: [seltranslate]
-    paths:
-      - ".github/workflows/seltranslate-cuda-build.yml"
 
 permissions:
   contents: write
