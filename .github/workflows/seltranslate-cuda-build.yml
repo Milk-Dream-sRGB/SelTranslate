@@ -156,19 +156,24 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          cmake -S transcribe-cpp -B build-cuda -G "Ninja Multi-Config" `
-            -DTRANSCRIBE_BUILD_SHARED=ON `
-            -DTRANSCRIBE_GGML_BACKEND_DL=ON `
-            -DTRANSCRIBE_CUDA=ON `
-            -DTRANSCRIBE_VULKAN=OFF `
-            -DTRANSCRIBE_USE_OPENMP=OFF `
-            -DTRANSCRIBE_USE_SYSTEM_BLAS=OFF `
-            -DTRANSCRIBE_BUILD_TESTS=OFF `
-            -DTRANSCRIBE_BUILD_EXAMPLES=OFF `
-            -DTRANSCRIBE_BUILD_TOOLS=OFF `
-            -DTRANSCRIBE_X86_CONSERVATIVE=ON `
-            -DGGML_CUDA_CCCL_VERSION=v3.4.3 `
-            -DCMAKE_CUDA_ARCHITECTURES="75-virtual;80-virtual;86-real;89-real;90-virtual;120a-real"
+          $cmakeArgs = @(
+            "-S", "transcribe-cpp",
+            "-B", "build-cuda",
+            "-G", "Ninja Multi-Config",
+            "-DTRANSCRIBE_BUILD_SHARED=ON",
+            "-DTRANSCRIBE_GGML_BACKEND_DL=ON",
+            "-DTRANSCRIBE_CUDA=ON",
+            "-DTRANSCRIBE_VULKAN=OFF",
+            "-DTRANSCRIBE_USE_OPENMP=OFF",
+            "-DTRANSCRIBE_USE_SYSTEM_BLAS=OFF",
+            "-DTRANSCRIBE_BUILD_TESTS=OFF",
+            "-DTRANSCRIBE_BUILD_EXAMPLES=OFF",
+            "-DTRANSCRIBE_BUILD_TOOLS=OFF",
+            "-DTRANSCRIBE_X86_CONSERVATIVE=ON",
+            "-DGGML_CUDA_CCCL_VERSION=v3.4.3",
+            "-DCMAKE_CUDA_ARCHITECTURES=75-virtual;80-virtual;86-real;89-real;90-virtual;120a-real"
+          )
+          & cmake @cmakeArgs
           if ($LASTEXITCODE -ne 0) {
             throw "CMake configure failed"
           }
