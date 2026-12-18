@@ -1412,6 +1412,66 @@
     "noAudio": "The recording of this entry was deleted, so there is nothing to listen to.",
     "downloadFailed": "The speaker model could not be downloaded. Check the connection and try again: the download resumes where it stopped."
   },
+  "transcribeCuda": {
+    "title": "CUDA Acceleration",
+    "description": "Optional native NVIDIA CUDA 13 backend (RTX 20–50 series, including sm_120) for faster speech transcription. Built-in Vulkan remains available as a fallback.",
+    "gpuFound": "{{name}} ({{vram}})",
+    "gpuNotFound": "NVIDIA GPU not detected",
+    "versionInfo": "transcribe-cpp {{version}} · CUDA 13.4",
+    "status": {
+      "active": "CUDA active",
+      "disabled": "CUDA disabled",
+      "vulkan": "Vulkan (built-in)",
+      "fallback": "Fell back to Vulkan"
+    },
+    "fallbackNotice": "CUDA failed to start in this session, so transcription automatically fell back to Vulkan. Update your NVIDIA driver and toggle CUDA off and on to retry.",
+    "ready": "CUDA backend installed and verified: {{devices}}.",
+    "notPublished": "The CUDA backend archive for this transcribe-cpp version is not published yet.",
+    "downloadInfo": "Download size: {{size}}.",
+    "reusesTranslateRuntime": "Reuses CUDA 13 runtime libraries already installed for Translation (only ggml-cuda.dll is downloaded).",
+    "includesRuntime": "Includes ggml-cuda.dll and NVIDIA CUDA 13.4 runtime libraries (requires NVIDIA driver 580+).",
+    "lowSpace": "Not enough free disk space: need {{needed}}, only {{free}} available.",
+    "paused": "Download paused ({{size}} downloaded so far).",
+    "install": "Install CUDA",
+    "resume": "Resume",
+    "discard": "Discard",
+    "cancel": "Cancel",
+    "retry": "Retry",
+    "dismiss": "Dismiss",
+    "delete": "Delete CUDA",
+    "installedSize": "Installed on disk: {{size}}",
+    "progressRatio": "{{done}} / {{total}}",
+    "progressSpeed": "{{speed}}/s",
+    "progressEta": "~{{eta}} left",
+    "minutesShort": "min",
+    "hoursShort": "h",
+    "enable": {
+      "title": "Use CUDA for transcription",
+      "description": "Prefer the downloaded NVIDIA CUDA backend over built-in Vulkan for dictation, file transcription, and CLI runs."
+    },
+    "phase": {
+      "downloading": "Downloading CUDA backend...",
+      "verifying": "Verifying SHA-256 checksum...",
+      "extracting": "Extracting CUDA files...",
+      "checking_engine": "Testing CUDA on your GPU...",
+      "retrying": "Connection interrupted — retrying ({{attempt}}) in {{seconds}} s..."
+    },
+    "errors": {
+      "network": "The download was interrupted by a network error. You can resume where it stopped.",
+      "diskFull": "Not enough free disk space to install the CUDA backend.",
+      "hash": "The downloaded archive failed integrity verification. Please try again.",
+      "sourceGone": "The CUDA package could not be found at the download source.",
+      "host": "Blocked an unexpected redirect host while downloading.",
+      "cudaFailed": "CUDA did not start on this computer. Most likely the NVIDIA driver is too old for CUDA 13; built-in Vulkan stays active.",
+      "tar": "Failed to extract the downloaded CUDA archive.",
+      "other": "Could not install the CUDA backend."
+    },
+    "deleteDialog": {
+      "title": "Delete transcription CUDA backend?",
+      "body": "This removes the downloaded CUDA files for speech transcription and switches back to built-in Vulkan. The Translation CUDA engine is not affected.",
+      "confirm": "Delete"
+    }
+  },
   "fileTranscription": {
     "saveError": "Could not save file transcription settings.",
     "bar": {
