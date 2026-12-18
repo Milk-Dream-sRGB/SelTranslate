@@ -59,44 +59,17 @@ impl SelectionSlot {
     }
 }
 
-/// Auto sends a text to Fast only when it has at most this many characters...
-pub const AUTO_MAX_CHARS: usize = 400;
-/// ...and at most this many sentences (a line break also ends one).
-pub const AUTO_MAX_SENTENCES: usize = 3;
+/// Default character limit up to which Auto uses the Fast model.
+pub const DEFAULT_AUTO_MAX_CHARS: u32 = 400;
+/// Smallest valid Auto threshold (in characters).
+pub const MIN_AUTO_MAX_CHARS: u32 = 1;
+/// Largest valid Auto threshold (matches `prompt::MAX_SELECTION_CHARS`).
+pub const MAX_AUTO_MAX_CHARS: u32 = 20_000;
 
-/// Number of sentences: a run of `.!?…` followed by a space or the end of the
-/// text ends one (so `3.5` and `a.b` do not), and so does every line break.
-/// A tail without a terminator counts as one more.
-fn count_sentences(text: &str) -> usize {
-    let mut count = 0;
-    let mut open = false; // text since the last boundary
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\n' || c == '\r' {
-            count += usize::from(open);
-            open = false;
-        } else if matches!(c, '.' | '!' | '?' | '…') {
-            while chars
-                .next_if(|n| matches!(n, '.' | '!' | '?' | '…'))
-                .is_some()
-            {}
-            if chars.peek().is_none_or(|n| n.is_whitespace()) {
-                count += usize::from(open);
-                open = false;
-            }
-        } else if !c.is_whitespace() {
-            open = true;
-        }
-    }
-    count + usize::from(open)
-}
-
-/// The Auto rule: Fast for a short text (up to `AUTO_MAX_CHARS` characters and
-/// `AUTO_MAX_SENTENCES` sentences), Quality for the rest or when Fast is missing.
-pub fn pick_auto_slot(text: &str, fast_available: bool) -> Slot {
-    let text = text.trim();
-    let short =
-        text.chars().count() <= AUTO_MAX_CHARS && count_sentences(text) <= AUTO_MAX_SENTENCES;
+/// The Auto rule: Fast for text up to `max_chars` characters (trimmed),
+/// Quality for longer text or when Fast is missing.
+pub fn pick_auto_slot(text: &str, fast_available: bool, max_chars: u32) -> Slot {
+    let short = text.trim().chars().count() <= max_chars as usize;
     if fast_available && short {
         Slot::Fast
     } else {
@@ -115,6 +88,9 @@ pub struct SelTranslateSettings {
     pub fast_model_path: String,
     /// Model of the hotkey / double Ctrl translation: Fast, Quality or Auto.
     pub selection_slot: SelectionSlot,
+    /// Maximum selection length (in characters) that Auto sends to Fast before
+    /// switching to Quality.
+    pub auto_max_chars: u32,
     /// Slot of the file translation.
     pub file_slot: Slot,
     pub gpu_layers: u32,
@@ -239,6 +215,7 @@ impl Default for SelTranslateSettings {
             model_path,
             fast_model_path,
             selection_slot,
+            auto_max_chars: DEFAULT_AUTO_MAX_CHARS,
             file_slot: Slot::Quality,
             gpu_layers: GPU_LAYERS_AUTO,
             ctx_size: 4096,
@@ -289,6 +266,11 @@ impl SelTranslateSettings {
         if self.ctx_size < MIN_CTX_SIZE {
             return Err(format!("Context size must be at least {MIN_CTX_SIZE}"));
         }
+        if !(MIN_AUTO_MAX_CHARS..=MAX_AUTO_MAX_CHARS).contains(&self.auto_max_chars) {
+            return Err(format!(
+                "Auto threshold must be between {MIN_AUTO_MAX_CHARS} and {MAX_AUTO_MAX_CHARS} characters"
+            ));
+        }
         for (model, choice) in &self.prompt_styles {
             if choice.style == super::prompt::PromptStyle::Custom {
                 if let Some(problem) = super::prompt::custom_prompt_problem(&choice.custom) {
@@ -330,7 +312,7 @@ impl SelTranslateSettings {
             SelectionSlot::Fast => Slot::Fast,
             SelectionSlot::Quality => Slot::Quality,
             SelectionSlot::Auto if quality_loaded => Slot::Quality,
-            SelectionSlot::Auto => pick_auto_slot(text, self.fast_available()),
+            SelectionSlot::Auto => pick_auto_slot(text, self.fast_available(), self.auto_max_chars),
         })
     }
 
@@ -584,52 +566,65 @@ mod tests {
     }
 
     #[test]
-    fn sentences_are_counted_by_terminators_and_line_breaks() {
-        assert_eq!(count_sentences(""), 0);
-        assert_eq!(count_sentences("   "), 0);
-        assert_eq!(count_sentences("Привет"), 1);
-        assert_eq!(count_sentences("Привет."), 1);
-        assert_eq!(count_sentences("Привет. Как дела?"), 2);
-        assert_eq!(count_sentences("Привет. Как дела? Хорошо"), 3);
-        assert_eq!(count_sentences("Wait... what?!"), 2);
-        assert_eq!(count_sentences("Pi is 3.5 or so."), 1);
-        assert_eq!(count_sentences("one\ntwo\r\nthree"), 3);
-        assert_eq!(count_sentences("one.\n\ntwo."), 2);
-    }
-
-    #[test]
     fn auto_sends_short_text_to_fast_and_the_rest_to_quality() {
-        let pick = |text: &str| pick_auto_slot(text, true);
+        let pick = |text: &str| pick_auto_slot(text, true, DEFAULT_AUTO_MAX_CHARS);
         assert_eq!(pick("Привет"), Slot::Fast);
         assert_eq!(pick("Привет, мир."), Slot::Fast);
-        assert_eq!(pick("Привет, мир. Как дела?"), Slot::Fast);
-        assert_eq!(pick("Привет. Как дела? Всё хорошо."), Slot::Fast);
-        assert_eq!(
-            pick("Привет. Как дела? Всё хорошо. Пока."),
-            Slot::Quality,
-            "four sentences"
-        );
+        assert_eq!(pick("Привет. Как дела? Всё хорошо. Пока."), Slot::Fast);
         assert_eq!(
             pick(&"слово ".repeat(80)),
             Slot::Quality,
-            "one long sentence"
+            "over default threshold"
         );
-        assert_eq!(pick("a\nb\nc"), Slot::Fast, "three lines");
-        assert_eq!(pick("a\nb\nc\nd"), Slot::Quality, "four lines");
+        assert_eq!(pick("a\nb\nc\nd"), Slot::Fast, "short multi-line text");
         assert_eq!(pick(""), Slot::Fast);
         // The limit itself is still short; one more character is not.
-        assert_eq!(pick(&"я".repeat(AUTO_MAX_CHARS)), Slot::Fast);
-        assert_eq!(pick(&"я".repeat(AUTO_MAX_CHARS + 1)), Slot::Quality);
-        // Surrounding blanks do not count.
         assert_eq!(
-            pick(&format!("  {}  \n", "я".repeat(AUTO_MAX_CHARS))),
+            pick(&"я".repeat(DEFAULT_AUTO_MAX_CHARS as usize)),
             Slot::Fast
         );
+        assert_eq!(
+            pick(&"я".repeat(DEFAULT_AUTO_MAX_CHARS as usize + 1)),
+            Slot::Quality
+        );
+        // Surrounding blanks do not count.
+        assert_eq!(
+            pick(&format!("  {}  \n", "я".repeat(DEFAULT_AUTO_MAX_CHARS as usize))),
+            Slot::Fast
+        );
+        // Custom thresholds are respected.
+        assert_eq!(pick_auto_slot(&"я".repeat(50), true, 50), Slot::Fast);
+        assert_eq!(pick_auto_slot(&"я".repeat(51), true, 50), Slot::Quality);
+        assert_eq!(pick_auto_slot(&"я".repeat(1500), true, 1500), Slot::Fast);
+        assert_eq!(pick_auto_slot(&"я".repeat(1501), true, 1500), Slot::Quality);
+    }
+
+    #[test]
+    fn auto_max_chars_is_validated_and_migrated_from_older_stores() {
+        let mut s = SelTranslateSettings::default();
+        assert_eq!(s.auto_max_chars, DEFAULT_AUTO_MAX_CHARS);
+        s.auto_max_chars = MIN_AUTO_MAX_CHARS;
+        assert!(s.validate().is_ok());
+        s.auto_max_chars = MAX_AUTO_MAX_CHARS;
+        assert!(s.validate().is_ok());
+        s.auto_max_chars = 0;
+        assert!(s.validate().is_err());
+        s.auto_max_chars = MAX_AUTO_MAX_CHARS + 1;
+        assert!(s.validate().is_err());
+
+        let mut old = serde_json::to_value(SelTranslateSettings::default()).unwrap();
+        old.as_object_mut().unwrap().remove("auto_max_chars");
+        let (loaded, write_back) = SelTranslateSettings::from_stored(&old);
+        assert!(write_back);
+        assert_eq!(loaded.auto_max_chars, DEFAULT_AUTO_MAX_CHARS);
     }
 
     #[test]
     fn auto_without_the_fast_model_is_quality() {
-        assert_eq!(pick_auto_slot("Привет", false), Slot::Quality);
+        assert_eq!(
+            pick_auto_slot("Привет", false, DEFAULT_AUTO_MAX_CHARS),
+            Slot::Quality
+        );
         let s = SelTranslateSettings {
             selection_slot: SelectionSlot::Auto,
             fast_model_path: String::new(),
@@ -655,6 +650,10 @@ mod tests {
         s.selection_slot = SelectionSlot::Auto;
         assert_eq!(s.slot_for_selection("Привет", false), Slot::Fast);
         assert_eq!(s.slot_for_selection(&long, false), Slot::Quality);
+        // Raising auto_max_chars lets the longer text use Fast too.
+        s.auto_max_chars = 1000;
+        assert_eq!(s.slot_for_selection(&long, false), Slot::Fast);
+        s.auto_max_chars = DEFAULT_AUTO_MAX_CHARS;
         // Quality already running: a short text stays on it; Fast is never forced.
         assert_eq!(s.slot_for_selection("Привет", true), Slot::Quality);
         s.selection_slot = SelectionSlot::Fast;

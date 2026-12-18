@@ -147,7 +147,10 @@
       "quality": "Quality",
       "auto": "Auto (short text — Fast, long — Quality)",
       "selectionTitle": "Model for the hotkey",
-      "selectionDescription": "Fast is the small model: instant on short texts and light on video memory. Quality is the large one: slower, more careful. Auto picks Fast for a short text (up to 400 characters and 3 sentences) and Quality for a longer one. Used by the hotkey and double Ctrl; after a Fast result the popup has a Better translation button to redo it with Quality."
+      "selectionDescription": "Fast is the small model: instant on short texts and light on video memory. Quality is the large one: slower, more careful. Auto picks Fast for short texts up to the character limit and Quality for longer ones. Used by the hotkey and double Ctrl; after a Fast result the popup has a Better translation button to redo it with Quality.",
+      "autoThresholdTitle": "Fast model limit in Auto",
+      "autoThresholdDescription": "In Auto mode, selections up to this many characters use the Fast model; longer selections switch to Quality (unless Quality is already loaded in memory).",
+      "autoThresholdUnit": "characters"
     },
     "fastModelPath": {
       "title": "Fast model file (.gguf)",

@@ -1884,6 +1884,11 @@ fast_model_path: string;
  */
 selection_slot: SelectionSlot; 
 /**
+ * Maximum selection length (in characters) that Auto sends to Fast before
+ * switching to Quality.
+ */
+auto_max_chars: number; 
+/**
  * Slot of the file translation.
  */
 file_slot: Slot; gpu_layers: number; ctx_size: number; idle_unload_minutes: number; output_mode: OutputMode; 

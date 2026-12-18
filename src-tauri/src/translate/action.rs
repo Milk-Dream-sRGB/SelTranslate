@@ -1430,7 +1430,7 @@ mod tests {
     fn better_translation_is_not_offered_when_auto_already_chose_quality() {
         // Auto → Quality for a long text: no button; Auto → Fast: button.
         let can = |text: &str| {
-            let slot = settings::pick_auto_slot(text, true);
+            let slot = settings::pick_auto_slot(text, true, settings::DEFAULT_AUTO_MAX_CHARS);
             can_improve(OutputMode::Popup, slot, true)
         };
         assert!(can("Привет"));
