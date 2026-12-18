@@ -27,11 +27,12 @@ pub const CUDA_PACKAGE_FILE: &str = "transcribe-cuda-0.6.0-cu13-win-x64.zip";
 /// Download URL on the non-latest `transcribe-cuda-0.6.0` GitHub release.
 pub const CUDA_PACKAGE_URL: &str = "https://github.com/Milk-Dream-sRGB/SelTranslate/releases/download/transcribe-cuda-0.6.0/transcribe-cuda-0.6.0-cu13-win-x64.zip";
 
-/// Pinned byte size of `CUDA_PACKAGE_FILE` (0 until the release asset is published).
-pub const CUDA_PACKAGE_SIZE: u64 = 0;
+/// Pinned byte size of `CUDA_PACKAGE_FILE`.
+pub const CUDA_PACKAGE_SIZE: u64 = 148_393_181;
 
-/// Pinned lowercase SHA-256 of `CUDA_PACKAGE_FILE` (empty until published).
-pub const CUDA_PACKAGE_SHA256: &str = "";
+/// Pinned lowercase SHA-256 of `CUDA_PACKAGE_FILE`.
+pub const CUDA_PACKAGE_SHA256: &str =
+    "bcb727f8eab59273798833ad6619a860291522b1b64f660c5fbccb0586d7f61e";
 
 /// Conservative unpacked disk-space estimate for `ggml-cuda.dll` + metadata.
 pub const UNPACKED_GGML_CUDA_BYTES: u64 = 250 << 20;
