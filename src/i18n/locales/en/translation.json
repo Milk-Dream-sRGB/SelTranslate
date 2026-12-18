@@ -1409,5 +1409,31 @@
     "noSpeech": "No speech was found in this recording.",
     "noAudio": "The recording of this entry was deleted, so there is nothing to listen to.",
     "downloadFailed": "The speaker model could not be downloaded. Check the connection and try again: the download resumes where it stopped."
+  },
+  "fileTranscription": {
+    "saveError": "Could not save file transcription settings.",
+    "bar": {
+      "modelLabel": "File model",
+      "selectModel": "Select model",
+      "dictationModel": "Dictation model",
+      "autoByLanguage": "Auto (by language)",
+      "defaultOption": "Default ({{model}})",
+      "autoSelectByLanguage": "Auto-select by language",
+      "noOverridesHint": "No language overrides configured yet. Add them in Settings → Advanced → File Transcription."
+    },
+    "settings": {
+      "title": "File Transcription",
+      "defaultModelTitle": "Default file model",
+      "defaultModelDescription": "Speech model used for audio and video files without changing your dictation model.",
+      "followDictation": "Same as dictation model",
+      "missingModel": "{{id}} (not downloaded)",
+      "overridesTitle": "Per-language overrides",
+      "overridesDescription": "Use a specific downloaded model for a given recording language (for example, Russian → GigaAM v4). Applies when a recording language is set or when Auto-select by language is enabled in History.",
+      "removeOverride": "Remove language override",
+      "noDownloadedModels": "Download at least one speech model in Models to configure overrides.",
+      "selectLanguage": "Select language...",
+      "selectModel": "Select model...",
+      "addOverride": "Add"
+    }
   }
 }

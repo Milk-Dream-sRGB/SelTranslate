@@ -44,6 +44,8 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onError }) => {
   const [showModelDropdown, setShowModelDropdown] = useState(false);
   // Track pending model switch for optimistic display
   const [pendingModelId, setPendingModelId] = useState<string | null>(null);
+  const pendingModelIdRef = useRef<string | null>(null);
+  pendingModelIdRef.current = pendingModelId;
 
   const dropdownRef = useRef<HTMLDivElement>(null);
 
@@ -76,7 +78,21 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onError }) => {
     const modelStateUnlisten = listen<ModelStateEvent>(
       "model-state-changed",
       (event) => {
-        const { event_type, error } = event.payload;
+        const { event_type, model_id, error } = event.payload;
+        const targetId =
+          pendingModelIdRef.current || useModelStore.getState().currentModel;
+        // A file transcription job can load a different speech model without
+        // changing the dictation selection; don't mark dictation as ready/error.
+        if (
+          model_id &&
+          targetId &&
+          model_id !== targetId &&
+          event_type !== "unloaded"
+        ) {
+          setModelStatus("unloaded");
+          setModelError(null);
+          return;
+        }
         switch (event_type) {
           case "loading_started":
             setModelStatus("loading");

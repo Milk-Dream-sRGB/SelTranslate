@@ -1332,6 +1332,29 @@ async transcribeFile(path: string) : Promise<Result<HistoryEntry, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+async getFileTranscriptionSettings() : Promise<FileTranscriptionSettings> {
+    return await TAURI_INVOKE("get_file_transcription_settings");
+},
+async setFileTranscriptionSettings(settings: FileTranscriptionSettings) : Promise<Result<FileTranscriptionSettings, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_file_transcription_settings", { settings }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Adds an audio or video file to History and queues its transcription with an
+ * optional explicit model ID.
+ */
+async transcribeFileWithModel(path: string, modelId: string | null) : Promise<Result<HistoryEntry, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("transcribe_file_with_model", { path, modelId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async updateHistoryLimit(limit: number) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("update_history_limit", { limit }) };
@@ -1615,6 +1638,7 @@ export type KeyboardDiagnosticReport = { secure_input_enabled: boolean; culprit_
  * Counts only — key identity is deliberately never captured.
  */
 key_down: number; key_up: number; flags_changed: number; mouse: number; duration_ms: number }
+export type FileTranscriptionSettings = { default_model: string; language_overrides: Partial<{ [key in string]: string }>; last_selected_model: string; auto_select_by_language: boolean }
 export type KeyboardImplementation = "tauri" | "handy_keys" | 
 /**
  * No built-in global shortcuts; trigger Handy via CLI flags or signals
