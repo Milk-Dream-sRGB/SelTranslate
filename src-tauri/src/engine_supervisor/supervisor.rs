@@ -2182,7 +2182,7 @@ mod tests {
     #[ignore]
     fn cpu_only_worker_lists_no_gpu() {
         set_fault(None, false);
-        let mut worker = Worker::spawn(true).unwrap();
+        let mut worker = Worker::spawn(true, None).unwrap();
         let Ok(Response::Hello {
             devices: Some(devices),
         }) = worker.call(&Request::Hello { list_devices: true }, None, HELLO_TIMEOUT)
