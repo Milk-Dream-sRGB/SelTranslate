@@ -1,6 +1,6 @@
 # handy-keys, patched for SelTranslate
 
-This is [handy-keys](https://github.com/handy-computer/handy-keys) 0.3.5 from
+This is [handy-keys](https://github.com/handy-computer/handy-keys) 0.3.6 from
 crates.io (MIT, see `LICENSE`), used through `[patch.crates-io]` in
 `src-tauri/Cargo.toml`.
 
@@ -24,6 +24,7 @@ Now the decision is made on the press and the release follows it
 
 ## Removing it
 
-Once a handy-keys release includes this fix for Windows: delete this folder
-and the `handy-keys` line under `[patch.crates-io]`, then bump `handy-keys`
-in `[dependencies]`.
+Once a handy-keys release includes this fix for Windows (tracked in
+[handy-computer/handy-keys#46](https://github.com/handy-computer/handy-keys/pull/46)):
+delete this folder and the `handy-keys` line under `[patch.crates-io]`, then
+bump `handy-keys` in `[dependencies]`.
