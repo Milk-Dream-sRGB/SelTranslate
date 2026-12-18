@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import { commands } from "@/bindings";
 import { Dropdown, type DropdownOption } from "@/components/ui/Dropdown";
 import { LanguageDetectorDownload } from "@/components/settings/LanguageDetectorDownload";
 import { useLanguageDetector } from "@/hooks/useLanguageDetector";
@@ -36,7 +37,8 @@ export const FileTranscriptionBar: React.FC = () => {
   const autoSelect = settings?.auto_select_by_language ?? false;
   const missingDetector = detector.downloaded === false;
   const autoChecked =
-    autoSelect && (!missingDetector || detector.downloading);
+    (autoSelect && !missingDetector) ||
+    (missingDetector && detector.downloading);
 
   const hasOverrides = useMemo(() => {
     const map = settings?.language_overrides;
@@ -87,13 +89,15 @@ export const FileTranscriptionBar: React.FC = () => {
       detector.cancel();
     }
     if (on) {
+      if (missingDetector) {
+        await detector.download();
+        const ready = await commands.isLanguageDetectorDownloaded();
+        if (!ready) return;
+      }
       await update({
         auto_select_by_language: true,
         last_selected_model: "",
       });
-      if (missingDetector) {
-        await detector.download();
-      }
     } else {
       await update({ auto_select_by_language: false });
     }

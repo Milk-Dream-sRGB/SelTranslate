@@ -40,7 +40,6 @@ pub struct TimedWord {
 /// Merged timing data across all chunks of a file.
 #[derive(Debug, Clone)]
 pub struct MergedTimings {
-    pub requested: RequestedTimestamps,
     pub actual: TimestampKind,
     pub segments: Vec<TimedSegment>,
     pub words: Vec<TimedWord>,
@@ -232,7 +231,6 @@ pub fn merge_chunk_timings(
     }
 
     MergedTimings {
-        requested,
         actual,
         segments,
         words,

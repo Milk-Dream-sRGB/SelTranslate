@@ -244,6 +244,17 @@ impl InstallCtx {
             .clone()
     }
 
+    fn set_item(&self, item: &str) {
+        self.tracker
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .item = item.to_string();
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.token.is_cancelled()
+    }
+
     fn snapshot(
         &self,
         phase: TranscribeCudaPhase,
@@ -693,6 +704,15 @@ async fn run_install(
         }
     }
 
+    if ctx.is_cancelled() {
+        if let Some(state) = app.try_state::<TranscribeCudaState>() {
+            state.set_view(TranscribeCudaStateView::Idle);
+        }
+        let _ = app.emit(EVENT_CANCELLED, ());
+        return;
+    }
+
+    ctx.set_item("transcribe-cuda");
     ctx.emit(TranscribeCudaPhase::Extracting, None);
     let checking_progress = ctx.snapshot(TranscribeCudaPhase::CheckingEngine, None);
     let app_for_check = app.clone();
@@ -710,6 +730,17 @@ async fn run_install(
     .await
     .map_err(|e| SetupError::new(ErrorKind::Other, e.to_string()))
     .and_then(|r| r);
+
+    if ctx.is_cancelled() {
+        if install_result.is_ok() {
+            let _ = std::fs::remove_dir_all(catalog::cuda_dir(&app_data));
+        }
+        if let Some(state) = app.try_state::<TranscribeCudaState>() {
+            state.set_view(TranscribeCudaStateView::Idle);
+        }
+        let _ = app.emit(EVENT_CANCELLED, ());
+        return;
+    }
 
     match install_result {
         Ok(cuda_devices) => {
@@ -859,21 +890,25 @@ pub fn transcribe_cuda_discard(
 
 #[tauri::command]
 #[specta::specta]
-pub fn transcribe_cuda_set_enabled(
+pub async fn transcribe_cuda_set_enabled(
     app: AppHandle,
     tm: tauri::State<'_, Arc<TranscriptionManager>>,
     enabled: bool,
 ) -> Result<(), String> {
+    tm.ensure_model_unlocked()?;
     let mut settings = get_settings(&app);
     settings.transcribe_cuda_enabled = enabled;
     write_settings(&app, settings);
-    tm.refresh_cuda_backend();
+    let tm_clone = Arc::clone(&tm);
+    tauri::async_runtime::spawn_blocking(move || tm_clone.refresh_cuda_backend())
+        .await
+        .map_err(|e| format!("Failed to update CUDA backend: {e}"))?;
     Ok(())
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn transcribe_cuda_uninstall(
+pub async fn transcribe_cuda_uninstall(
     app: AppHandle,
     state: tauri::State<'_, TranscribeCudaState>,
     tm: tauri::State<'_, Arc<TranscriptionManager>>,
@@ -881,20 +916,35 @@ pub fn transcribe_cuda_uninstall(
     if state.is_running() {
         return Err("Cannot uninstall while CUDA installation is running".to_string());
     }
+    tm.ensure_model_unlocked()?;
     let app_data = crate::portable::app_data_dir(&app)
         .map_err(|e| format!("Failed to resolve app data directory: {e}"))?;
 
-    // Release any open DLL handles held by the transcription worker first.
-    tm.disable_cuda_and_wait_unload();
+    let tm_clone = Arc::clone(&tm);
+    let app_data_clone = app_data.clone();
+    let remove_result = tauri::async_runtime::spawn_blocking(move || {
+        // Release any open DLL handles held by the transcription worker first.
+        tm_clone.disable_cuda_and_wait_unload();
 
-    let dir = catalog::cuda_dir(&app_data);
-    if dir.exists() {
-        std::fs::remove_dir_all(&dir)
-            .map_err(|e| format!("Failed to remove {}: {e}", dir.display()))?;
-    }
-    cleanup_downloads_and_temps(&app_data);
+        let dir = catalog::cuda_dir(&app_data_clone);
+        let res = if dir.exists() {
+            std::fs::remove_dir_all(&dir)
+                .map_err(|e| format!("Failed to remove {}: {e}", dir.display()))
+        } else {
+            Ok(())
+        };
+        if res.is_ok() {
+            cleanup_downloads_and_temps(&app_data_clone);
+        }
+        // Re-sync backend state whether removal succeeded or failed.
+        tm_clone.refresh_cuda_backend();
+        res
+    })
+    .await
+    .map_err(|e| format!("Failed to uninstall CUDA backend: {e}"))?;
+
+    remove_result?;
     state.set_view(TranscribeCudaStateView::Idle);
-    tm.refresh_cuda_backend();
     info!("Transcribe CUDA backend uninstalled");
     Ok(())
 }

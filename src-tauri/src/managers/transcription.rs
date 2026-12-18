@@ -861,13 +861,6 @@ impl TranscriptionManager {
         current_model.clone()
     }
 
-    /// The compute backend the currently-loaded engine is bound to, for
-    /// diagnostics (e.g. confirming `--device-index` actually bound a GPU rather
-    /// than falling back to CPU/auto); `None` when no model is loaded.
-    pub fn current_backend(&self) -> Option<String> {
-        self.engine.loaded().map(|info| info.backend)
-    }
-
     /// Runtime metadata and capabilities of the currently-loaded engine, or
     /// `None` when no model is loaded.
     pub fn loaded_info(&self) -> Option<LoadedInfo> {
@@ -1117,7 +1110,7 @@ impl TranscriptionManager {
         if let Some(lang) = language_override {
             let trimmed = lang.trim();
             if !trimmed.is_empty() {
-                settings.selected_language = trimmed.to_string();
+                settings.selected_language = trimmed.to_ascii_lowercase();
             }
         }
         let active_model = self

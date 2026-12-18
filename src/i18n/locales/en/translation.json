@@ -49,7 +49,8 @@
     },
     "target": {
       "title": "Target language",
-      "description": "Language to translate into. Auto: Russian goes to English, everything else goes to Russian. The language of the text is detected automatically; you can change both languages in the popup."
+      "description": "Language to translate into. Auto: Russian goes to English, everything else goes to Russian. The language of the text is detected automatically; you can change both languages in the popup.",
+      "auto": "Auto"
     },
     "output": {
       "title": "Output mode",

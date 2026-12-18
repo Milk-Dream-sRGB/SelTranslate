@@ -13,7 +13,6 @@ const DEFAULT_SETTINGS: FileTranscriptionSettings = {
 interface FileTranscriptionStore {
   settings: FileTranscriptionSettings | null;
   loading: boolean;
-  saving: boolean;
   load: () => Promise<void>;
   update: (patch: Partial<FileTranscriptionSettings>) => Promise<void>;
 }
@@ -22,7 +21,6 @@ export const useFileTranscriptionStore = create<FileTranscriptionStore>()(
   (set, get) => ({
     settings: null,
     loading: false,
-    saving: false,
 
     load: async () => {
       if (get().loading) return;
@@ -40,7 +38,7 @@ export const useFileTranscriptionStore = create<FileTranscriptionStore>()(
     update: async (patch) => {
       const prev = get().settings ?? DEFAULT_SETTINGS;
       const next: FileTranscriptionSettings = { ...prev, ...patch };
-      set({ settings: next, saving: true });
+      set({ settings: next });
       try {
         const result = await commands.setFileTranscriptionSettings(next);
         if (result.status === "ok") {
@@ -57,8 +55,6 @@ export const useFileTranscriptionStore = create<FileTranscriptionStore>()(
         console.error("Failed to save file transcription settings:", error);
         set({ settings: prev });
         notify({ title: i18n.t("fileTranscription.saveError") });
-      } finally {
-        set({ saving: false });
       }
     },
   }),

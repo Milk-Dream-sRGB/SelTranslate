@@ -601,7 +601,7 @@ fn run_batch_transcription(app: &AppHandle, args: &CliArgs, inputs: &[PathBuf]) 
                 let row = failed_file_output(
                     &file_label,
                     Some(target_model_id),
-                    loaded_info.as_ref(),
+                    None,
                     &requested_device,
                     requested_ts,
                     err,
