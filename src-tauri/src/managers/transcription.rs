@@ -282,8 +282,27 @@ pub struct TranscriptionManager {
 
 impl TranscriptionManager {
     pub fn new(app_handle: &AppHandle, model_manager: Arc<ModelManager>) -> Result<Self> {
+        let engine = EngineSupervisor::new(!transcribe_gpu_disabled_for_host());
+        let initial_cuda = crate::portable::app_data_dir(app_handle)
+            .ok()
+            .and_then(|dir| {
+                let enabled = get_settings(app_handle).transcribe_cuda_enabled;
+                crate::transcribe_cuda::active_cuda_paths(&dir, enabled)
+            });
+        engine.set_cuda_paths(initial_cuda);
+        {
+            let app_for_notice = app_handle.clone();
+            engine.set_on_cuda_fallback(move |reason| {
+                notices::raise_without_overlay(
+                    &app_for_notice,
+                    Notice::new(NoticeCode::TranscribeSwitchedToVulkan, NoticeSource::Model)
+                        .with_detail(reason.to_string()),
+                );
+            });
+        }
+
         let manager = Self {
-            engine: EngineSupervisor::new(!transcribe_gpu_disabled_for_host()),
+            engine,
             model_manager,
             app_handle: app_handle.clone(),
             current_model_id: Arc::new(Mutex::new(None)),
@@ -484,6 +503,27 @@ impl TranscriptionManager {
             },
         );
         unloading
+    }
+
+    /// Apply changes to the optional CUDA backend (installed, toggled, or
+    /// uninstalled): updates worker paths, clears any prior CUDA fallback
+    /// notice, and unloads the currently loaded model so the next transcription
+    /// picks up the updated backend.
+    pub fn refresh_cuda_backend(&self) {
+        let cuda_paths = crate::portable::app_data_dir(&self.app_handle)
+            .ok()
+            .and_then(|dir| {
+                let enabled = get_settings(&self.app_handle).transcribe_cuda_enabled;
+                crate::transcribe_cuda::active_cuda_paths(&dir, enabled)
+            });
+        self.engine.set_cuda_paths(cuda_paths);
+        self.engine.retry_gpu("CUDA backend updated");
+        notices::clear_matching(
+            &self.app_handle,
+            NoticeSource::Model,
+            Some(NoticeCode::TranscribeSwitchedToVulkan),
+        );
+        let _ = self.unload_model();
     }
 
     fn now_ms() -> u64 {
@@ -2153,22 +2193,52 @@ fn available_transcribe_accelerators(gpu_disabled: bool) -> Vec<String> {
     }
 }
 
+fn backend_badge(kind: &str) -> String {
+    match kind.to_ascii_lowercase().as_str() {
+        "cuda" => "CUDA".to_string(),
+        "vulkan" => "Vulkan".to_string(),
+        "metal" => "Metal".to_string(),
+        "rocm" => "ROCm".to_string(),
+        "sycl" => "SYCL".to_string(),
+        _ => kind.to_uppercase(),
+    }
+}
+
+fn format_gpu_device_options(devices: Vec<DeviceInfo>) -> Vec<GpuDeviceOption> {
+    let gpus: Vec<DeviceInfo> = devices.into_iter().filter(DeviceInfo::is_gpu).collect();
+    let mut kinds: Vec<String> = gpus
+        .iter()
+        .map(|d| d.kind.to_ascii_lowercase())
+        .filter(|k| !k.is_empty())
+        .collect();
+    kinds.sort();
+    kinds.dedup();
+    let show_backend = kinds.len() > 1;
+
+    gpus.into_iter()
+        .map(|d| {
+            let base = d.label().to_string();
+            let name = if show_backend && !d.kind.is_empty() {
+                format!("{base} [{}]", backend_badge(&d.kind))
+            } else {
+                base
+            };
+            GpuDeviceOption {
+                id: d.key,
+                name,
+                total_vram_mb: (d.memory_total / (1024 * 1024)) as usize,
+            }
+        })
+        .collect()
+}
+
 fn gpu_device_options(engine: &EngineSupervisor) -> Vec<GpuDeviceOption> {
     // GPU compute devices as the latest worker listed them, so a GPU that
     // comes back is picked up. `id` is a persistent identity key, never the
     // process-local registry index. It uses the backend's device_id where
     // available and its name otherwise (Metal). `total_vram_mb` is 0 when the
     // backend does not report capacity. Empty if listing failed.
-    transcribe_compute_devices(engine)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(DeviceInfo::is_gpu)
-        .map(|d| GpuDeviceOption {
-            id: d.key.clone(),
-            name: d.label().to_string(),
-            total_vram_mb: (d.memory_total / (1024 * 1024)) as usize,
-        })
-        .collect()
+    format_gpu_device_options(transcribe_compute_devices(engine).unwrap_or_default())
 }
 
 #[derive(Serialize, Clone, Debug, Type)]
@@ -2667,6 +2737,33 @@ mod tests {
             assert!(!echoes_vocabulary(speech, &words), "{speech}");
         }
         assert!(!echoes_vocabulary("Handy Qwen VRAM", &[]));
+    }
+
+    #[test]
+    fn format_gpu_device_options_adds_backend_badge_only_when_mixed() {
+        let make_gpu = |kind: &str, name: &str| DeviceInfo {
+            name: name.to_string(),
+            description: "NVIDIA GeForce RTX 5070 Ti".to_string(),
+            kind: kind.to_string(),
+            device_type: transcribe_cpp::DeviceType::Gpu,
+            device_id: Some("0000:01:00.0".to_string()),
+            device_uuid: None,
+            memory_total: 16 * 1024 * 1024 * 1024,
+            index: Some(0),
+            key: format!("[\"{kind}\",\"id\",\"0000:01:00.0\"]"),
+        };
+
+        let single = format_gpu_device_options(vec![make_gpu("vulkan", "Vulkan0")]);
+        assert_eq!(single.len(), 1);
+        assert_eq!(single[0].name, "NVIDIA GeForce RTX 5070 Ti");
+
+        let mixed = format_gpu_device_options(vec![
+            make_gpu("cuda", "CUDA0"),
+            make_gpu("vulkan", "Vulkan0"),
+        ]);
+        assert_eq!(mixed.len(), 2);
+        assert_eq!(mixed[0].name, "NVIDIA GeForce RTX 5070 Ti [CUDA]");
+        assert_eq!(mixed[1].name, "NVIDIA GeForce RTX 5070 Ti [Vulkan]");
     }
 }
 

@@ -18,13 +18,14 @@ use super::protocol::{
     encode_message, read_message, DeviceInfo, DeviceSelector, LoadedInfo, Request, Response,
 };
 use super::worker::LOG_LINE_PREFIX;
-use super::{CPU_ONLY_FLAG, LOG_LEVEL_ENV, WORKER_FLAG};
+use super::{CPU_ONLY_FLAG, CUDA_DIR_ENV, LOG_LEVEL_ENV, NO_CUDA_FLAG, WORKER_FLAG};
 use log::{debug, error, info, warn, Level};
 use std::collections::VecDeque;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io::{self, BufRead, BufReader, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command as ProcessCommand, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
@@ -208,6 +209,16 @@ enum Command {
     },
 }
 
+/// Optional downloaded CUDA backend directory and any extra CUDA runtime DLL
+/// directory to prepend to the worker's `PATH`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CudaPaths {
+    pub backend_dir: PathBuf,
+    pub extra_runtime_dir: Option<PathBuf>,
+}
+
+type CudaFallbackCallback = Arc<dyn Fn(&str) + Send + Sync>;
+
 /// State readable without going through the queue.
 #[derive(Default)]
 struct Shared {
@@ -218,6 +229,13 @@ struct Shared {
     /// listing, model load or inference). Models load in CPU-only workers,
     /// and devices are not listed again, until [`EngineSupervisor::retry_gpu`].
     gpu_unavailable: AtomicBool,
+    /// Optional downloaded CUDA backend paths (`ggml-cuda.dll` + CUDA runtime).
+    cuda_paths: Mutex<Option<CudaPaths>>,
+    /// A worker with the optional CUDA backend crashed, hung, or failed
+    /// repeatedly; subsequent workers skip CUDA (using Vulkan) until reset.
+    cuda_unavailable: AtomicBool,
+    /// Notified once when `cuda_unavailable` transitions from false to true.
+    on_cuda_fallback: Mutex<Option<CudaFallbackCallback>>,
     /// The loaded model (logically: it stays loaded while its worker is
     /// replaced after a crash or cancel).
     loaded: Mutex<Option<LoadedInfo>>,
@@ -239,12 +257,59 @@ struct Shared {
 }
 
 impl Shared {
+    fn effective_cuda(&self) -> Option<CudaPaths> {
+        if !self.gpu_allowed || self.cuda_unavailable.load(Ordering::Acquire) {
+            return None;
+        }
+        lock(&self.cuda_paths).clone()
+    }
+
+    /// `reason` is logged and reported once when CUDA transitions to unavailable.
+    fn mark_cuda_unavailable(&self, reason: impl fmt::Display) {
+        if !self.cuda_unavailable.swap(true, Ordering::AcqRel) {
+            let text = reason.to_string();
+            warn!(
+                "Transcription CUDA backend marked unavailable, falling back to Vulkan: {}",
+                text
+            );
+            let cb = lock(&self.on_cuda_fallback).clone();
+            if let Some(cb) = cb {
+                cb(&text);
+            }
+        }
+    }
+
     /// Start a model-less worker just to list devices. If it may use the GPU
-    /// and crashes or hangs doing so, the GPU is marked unavailable.
+    /// and crashes or hangs doing so, CUDA is disabled first (falling back to
+    /// Vulkan), and only if Vulkan also fails is the GPU marked unavailable.
     fn probe_devices(&self) {
         let cpu_only = !self.gpu_allowed;
-        match self.hello(cpu_only, true) {
+        let cuda = if cpu_only {
+            None
+        } else {
+            self.effective_cuda()
+        };
+        match self.hello(cpu_only, true, cuda.as_ref()) {
             Ok(worker) => drop(worker),
+            Err(failure) if failure.worker_lost() && !cpu_only && cuda.is_some() => {
+                self.mark_cuda_unavailable(format!(
+                    "a worker with CUDA backend {failure} while listing compute devices"
+                ));
+                match self.hello(false, true, None) {
+                    Ok(worker) => drop(worker),
+                    Err(vulkan_failure) => {
+                        error!(
+                            "Could not start a non-CUDA transcription worker to list compute devices: {}",
+                            vulkan_failure
+                        );
+                        if vulkan_failure.worker_lost() {
+                            self.mark_gpu_unavailable(format!(
+                                "a worker with GPU backends {vulkan_failure} while listing compute devices"
+                            ));
+                        }
+                    }
+                }
+            }
             Err(failure) => {
                 error!(
                     "Could not start a transcription worker to list compute devices: {}",
@@ -261,8 +326,13 @@ impl Shared {
 
     /// Start a worker and say hello, publishing its device list if it lists
     /// one.
-    fn hello(&self, cpu_only: bool, list_devices: bool) -> Result<Worker, Failure> {
-        let mut worker = Worker::spawn(cpu_only).map_err(Failure::Spawn)?;
+    fn hello(
+        &self,
+        cpu_only: bool,
+        list_devices: bool,
+        cuda: Option<&CudaPaths>,
+    ) -> Result<Worker, Failure> {
+        let mut worker = Worker::spawn(cpu_only, cuda).map_err(Failure::Spawn)?;
         match worker.call(&Request::Hello { list_devices }, None, HELLO_TIMEOUT)? {
             Response::Hello { devices } => {
                 if let Some(devices) = devices {
@@ -390,11 +460,54 @@ impl EngineSupervisor {
     }
 
     /// An explicit transcribe.cpp accelerator or GPU device change: forget
-    /// the GPU failure, if any, so the next load may use (and list) the GPU
-    /// again. A new failure sets the flag again.
+    /// Clear the GPU and CUDA failure flags, if any, so the next load may use
+    /// (and list) the GPU again. A new failure sets the flags again.
     pub fn retry_gpu(&self, reason: &str) {
-        if self.shared.gpu_unavailable.swap(false, Ordering::AcqRel) {
+        let cleared_gpu = self.shared.gpu_unavailable.swap(false, Ordering::AcqRel);
+        let cleared_cuda = self.shared.cuda_unavailable.swap(false, Ordering::AcqRel);
+        if cleared_gpu {
             info!("Transcription GPU no longer marked unavailable: {}", reason);
+        }
+        if cleared_cuda {
+            info!(
+                "Transcription CUDA backend no longer marked unavailable: {}",
+                reason
+            );
+        }
+        if cleared_gpu || cleared_cuda {
+            *lock(&self.shared.devices) = None;
+        }
+    }
+
+    /// Configure (or clear) the optional downloaded CUDA backend paths.
+    /// Clears any cached device list and CUDA fallback flag so the next probe
+    /// or model load picks up the updated backend configuration.
+    pub fn set_cuda_paths(&self, paths: Option<CudaPaths>) {
+        *lock(&self.shared.cuda_paths) = paths;
+        self.shared.cuda_unavailable.store(false, Ordering::Release);
+        *lock(&self.shared.devices) = None;
+    }
+
+    /// Register a callback invoked once whenever CUDA falls back to Vulkan.
+    pub fn set_on_cuda_fallback(&self, cb: impl Fn(&str) + Send + Sync + 'static) {
+        *lock(&self.shared.on_cuda_fallback) = Some(Arc::new(cb));
+    }
+
+    /// Whether the optional CUDA backend has fallen back to Vulkan in this run.
+    pub fn is_cuda_unavailable(&self) -> bool {
+        self.shared.cuda_unavailable.load(Ordering::Acquire)
+    }
+
+    /// Probe a candidate CUDA backend directory in an isolated short-lived
+    /// worker without touching this supervisor's active worker or fallback
+    /// state. Used to verify a freshly downloaded `ggml-cuda.dll`.
+    pub fn probe_cuda_paths(paths: &CudaPaths) -> Result<Vec<DeviceInfo>, String> {
+        let mut worker = Worker::spawn(false, Some(paths))
+            .map_err(|e| format!("Failed to start CUDA probe worker: {e}"))?;
+        match worker.call(&Request::Hello { list_devices: true }, None, HELLO_TIMEOUT) {
+            Ok(Response::Hello { devices }) => Ok(devices.unwrap_or_default()),
+            Ok(other) => Err(unexpected(&other).to_string()),
+            Err(e) => Err(e.to_string()),
         }
     }
 
@@ -748,30 +861,59 @@ impl Owner {
     /// see the CPU, so it doesn't list.
     fn start_worker(&self, spec: &LoadSpec) -> Result<(Worker, LoadedInfo), Failure> {
         let cpu_only = self.cpu_only_worker(spec);
-        let mut worker = self.shared.hello(cpu_only, !cpu_only)?;
+        let cuda = if cpu_only {
+            None
+        } else {
+            self.shared.effective_cuda()
+        };
+        let mut worker = self.shared.hello(cpu_only, !cpu_only, cuda.as_ref())?;
         let info = worker.load(spec)?;
         Ok((worker, info))
     }
 
-    /// Start a worker and load the current spec in it. If a worker with GPU
-    /// backends is lost on the way (backend init, device listing or the
-    /// load), mark the GPU unavailable and retry once in a CPU-only worker.
+    /// Start a worker and load the current spec in it. If a worker with CUDA
+    /// is lost on the way, disable CUDA and retry on Vulkan first; if a
+    /// non-CUDA GPU worker is lost, mark the GPU unavailable and retry once in
+    /// a CPU-only worker.
     fn start(&mut self) -> Result<LoadedInfo, EngineError> {
         let spec = self.spec.clone().ok_or_else(not_loaded)?;
         let started = Instant::now();
         let wanted = self.effective_spec(&spec);
+        let trying_cuda = !self.cpu_only_worker(&wanted) && self.shared.effective_cuda().is_some();
         let (worker, info) = match self.start_worker(&wanted) {
             Ok(started) => started,
             Err(failure)
                 if failure.worker_lost() && !self.cpu_only_worker(&wanted) && !wanted.pinned() =>
             {
-                self.shared.mark_gpu_unavailable(format!(
-                    "a worker for '{}' with GPU backends {}",
-                    wanted.path.display(),
-                    failure
-                ));
-                warn!("Retrying in a CPU-only worker");
-                self.start_worker(&wanted.cpu())?
+                if trying_cuda {
+                    self.shared.mark_cuda_unavailable(format!(
+                        "a worker for '{}' with CUDA backend {}",
+                        wanted.path.display(),
+                        failure
+                    ));
+                    warn!("Retrying in a non-CUDA GPU worker (Vulkan)");
+                    match self.start_worker(&wanted) {
+                        Ok(started) => started,
+                        Err(vulkan_failure) if vulkan_failure.worker_lost() => {
+                            self.shared.mark_gpu_unavailable(format!(
+                                "a worker for '{}' with GPU backends {}",
+                                wanted.path.display(),
+                                vulkan_failure
+                            ));
+                            warn!("Retrying in a CPU-only worker");
+                            self.start_worker(&wanted.cpu())?
+                        }
+                        Err(vulkan_failure) => return Err(vulkan_failure.into()),
+                    }
+                } else {
+                    self.shared.mark_gpu_unavailable(format!(
+                        "a worker for '{}' with GPU backends {}",
+                        wanted.path.display(),
+                        failure
+                    ));
+                    warn!("Retrying in a CPU-only worker");
+                    self.start_worker(&wanted.cpu())?
+                }
             }
             Err(failure) => return Err(failure.into()),
         };
@@ -832,10 +974,20 @@ impl Owner {
                         info.device, info.backend
                     );
                 } else if !pinned {
-                    self.shared.mark_gpu_unavailable(format!(
-                        "{failure} during {during} on GPU '{}' ({})",
-                        info.device, info.backend
-                    ));
+                    if info.backend.eq_ignore_ascii_case("cuda")
+                        && !self.shared.cuda_unavailable.load(Ordering::Acquire)
+                    {
+                        self.shared.mark_cuda_unavailable(format!(
+                            "{failure} during {during} on CUDA GPU '{}'",
+                            info.device
+                        ));
+                        self.gpu_backend_error = false;
+                    } else {
+                        self.shared.mark_gpu_unavailable(format!(
+                            "{failure} during {during} on GPU '{}' ({})",
+                            info.device, info.backend
+                        ));
+                    }
                 }
                 true
             }
@@ -1163,8 +1315,10 @@ struct Worker {
 
 impl Worker {
     /// Start a worker process. A `cpu_only` worker never registers a GPU
-    /// backend.
-    fn spawn(cpu_only: bool) -> io::Result<Self> {
+    /// backend. When `cuda` is `Some`, its backend directory is passed via
+    /// `SELTRANSLATE_TRANSCRIBE_CUDA_DIR` and its runtime directories are
+    /// prepended to `PATH` so Windows resolves CUDA runtime DLLs.
+    fn spawn(cpu_only: bool, cuda: Option<&CudaPaths>) -> io::Result<Self> {
         // Under `cargo test` the current exe is the test harness; tests point
         // this at the built app instead.
         #[cfg(test)]
@@ -1184,6 +1338,19 @@ impl Worker {
         command.arg(WORKER_FLAG);
         if cpu_only {
             command.arg(CPU_ONLY_FLAG);
+            command.env_remove(CUDA_DIR_ENV);
+        } else if let Some(paths) = cuda {
+            command.env(CUDA_DIR_ENV, &paths.backend_dir);
+            let mut dirs: Vec<&Path> = vec![paths.backend_dir.as_path()];
+            if let Some(extra) = paths.extra_runtime_dir.as_deref() {
+                dirs.push(extra);
+            }
+            if let Some(joined) = prepend_path_env(std::env::var_os("PATH").as_deref(), &dirs) {
+                command.env("PATH", joined);
+            }
+        } else {
+            command.arg(NO_CUDA_FLAG);
+            command.env_remove(CUDA_DIR_ENV);
         }
         command
             .env(LOG_LEVEL_ENV, log::max_level().as_str())
@@ -1510,9 +1677,20 @@ fn forward_worker_log(line: &str) {
     log::info!(target: TARGET, "{}", line);
 }
 
+/// Prepend `dirs` ahead of `existing` `PATH` entries, returning `None` only if
+/// `std::env::join_paths` fails (e.g. a path contains the OS list separator).
+fn prepend_path_env(existing: Option<&OsStr>, dirs: &[&Path]) -> Option<OsString> {
+    let mut entries: Vec<PathBuf> = dirs.iter().map(|d| d.to_path_buf()).collect();
+    if let Some(existing) = existing {
+        entries.extend(std::env::split_paths(existing));
+    }
+    std::env::join_paths(entries).ok()
+}
+
 #[cfg(test)]
 mod unit_tests {
     use super::*;
+    use std::sync::atomic::AtomicUsize;
 
     #[test]
     fn deadlines_scale_with_the_audio_above_a_floor() {
@@ -1538,6 +1716,53 @@ mod unit_tests {
 
         assert_eq!(ms_to_samples(1500), 24_000);
         assert_eq!(ms_to_samples(-5), 0);
+    }
+
+    #[test]
+    fn prepend_path_env_puts_cuda_dirs_first() {
+        let dir1 = PathBuf::from("C:\\cuda\\backend");
+        let dir2 = PathBuf::from("C:\\cuda\\runtime");
+        let existing = std::env::join_paths([PathBuf::from("C:\\Windows\\System32")]).unwrap();
+
+        let joined = prepend_path_env(Some(&existing), &[dir1.as_path(), dir2.as_path()])
+            .expect("join_paths");
+        let parsed: Vec<PathBuf> = std::env::split_paths(&joined).collect();
+        assert_eq!(
+            parsed,
+            vec![dir1.clone(), dir2, PathBuf::from("C:\\Windows\\System32")]
+        );
+
+        let from_none = prepend_path_env(None, &[dir1.as_path()]).expect("join_paths from None");
+        let parsed_none: Vec<PathBuf> = std::env::split_paths(&from_none).collect();
+        assert_eq!(parsed_none, vec![dir1]);
+    }
+
+    #[test]
+    fn cuda_fallback_fires_once_without_disabling_vulkan() {
+        let engine = EngineSupervisor::new(true);
+        let paths = CudaPaths {
+            backend_dir: PathBuf::from("C:\\cuda\\v0.6.0-cu13"),
+            extra_runtime_dir: None,
+        };
+        engine.set_cuda_paths(Some(paths.clone()));
+        assert_eq!(engine.shared.effective_cuda(), Some(paths.clone()));
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_cb = Arc::clone(&calls);
+        engine.set_on_cuda_fallback(move |_reason| {
+            calls_cb.fetch_add(1, Ordering::SeqCst);
+        });
+
+        engine.shared.mark_cuda_unavailable("driver too old");
+        engine.shared.mark_cuda_unavailable("second failure");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(engine.is_cuda_unavailable());
+        assert_eq!(engine.shared.effective_cuda(), None);
+        assert!(!engine.shared.gpu_unavailable());
+
+        engine.retry_gpu("user retried");
+        assert!(!engine.is_cuda_unavailable());
+        assert_eq!(engine.shared.effective_cuda(), Some(paths));
     }
 }
 
@@ -2057,7 +2282,7 @@ mod tests {
     #[ignore]
     fn hung_worker_exits_when_stdin_closes() {
         set_fault(Some("hang@run"), false);
-        let mut worker = Worker::spawn(false).unwrap();
+        let mut worker = Worker::spawn(false, None).unwrap();
         worker
             .call(
                 &Request::Hello {

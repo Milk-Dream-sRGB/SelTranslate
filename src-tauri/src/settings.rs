@@ -549,6 +549,10 @@ pub struct AppSettings {
         deserialize_with = "deserialize_transcribe_gpu_device"
     )]
     pub transcribe_gpu_device: Option<String>,
+    /// SelTranslate: use the downloaded native CUDA backend for transcription
+    /// when installed on Windows x64.
+    #[serde(default = "default_transcribe_cuda_enabled")]
+    pub transcribe_cuda_enabled: bool,
     #[serde(default)]
     pub extra_recording_buffer_ms: u64,
     #[serde(default = "default_vad_enabled")]
@@ -866,6 +870,10 @@ fn default_transcribe_gpu_device() -> Option<String> {
     None // automatic device selection
 }
 
+fn default_transcribe_cuda_enabled() -> bool {
+    true
+}
+
 /// Accept the 0.1-era integer registry index long enough for the schema
 /// migration to clear it. Device indices are process-local in transcribe.cpp
 /// 0.2 and must never be carried across launches.
@@ -1096,6 +1104,7 @@ pub fn get_default_settings() -> AppSettings {
         chinese_script: default_chinese_script(),
         transcribe_accelerator: TranscribeAcceleratorSetting::default(),
         transcribe_gpu_device: default_transcribe_gpu_device(),
+        transcribe_cuda_enabled: default_transcribe_cuda_enabled(),
         extra_recording_buffer_ms: 0,
         vad_enabled: default_vad_enabled(),
         vad_backend: VadBackend::default(),

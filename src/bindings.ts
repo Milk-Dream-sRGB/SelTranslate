@@ -1496,7 +1496,12 @@ chinese_script?: ChineseScript; transcribe_accelerator?: TranscribeAcceleratorSe
  * `device_id` when available (or its name for backends such as Metal),
  * never from the process-local device registry index.
  */
-transcribe_gpu_device?: string | null; extra_recording_buffer_ms?: number; vad_enabled?: boolean; 
+transcribe_gpu_device?: string | null; 
+/**
+ * SelTranslate: use the downloaded native CUDA backend for transcription
+ * when installed on Windows x64.
+ */
+transcribe_cuda_enabled?: boolean; extra_recording_buffer_ms?: number; vad_enabled?: boolean; 
 /**
  * Experimental detector implementation. Silero remains the stable default.
  */
@@ -1763,7 +1768,11 @@ export type NoticeCode = "TranscriptionFailed" | "PasteFailed" | "PasteBlockedEl
  * SelTranslate: the video card engine did not start, translation runs
  * on the processor until the app restarts.
  */
-"TranslateOnCpu"
+"TranslateOnCpu" | 
+/**
+ * SelTranslate: CUDA did not start for transcription, fell back to Vulkan.
+ */
+"TranscribeSwitchedToVulkan"
 export type NoticeLevel = 
 /**
  * Nothing came out, or Handy can't do its job.

@@ -32,6 +32,7 @@ mod shortcut;
 mod signal_handle;
 mod speakers;
 mod system_languages;
+pub(crate) mod transcribe_cuda;
 mod transcription_coordinator;
 mod transcription_hook;
 mod translate;

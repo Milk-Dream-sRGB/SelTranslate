@@ -66,6 +66,10 @@ const NOTICE_DISPLAY: Record<NoticeCode, NoticeDisplay> = {
     title: "errors.translateOnCpuTitle",
     explanation: (t) => t("errors.translateOnCpu"),
   },
+  TranscribeSwitchedToVulkan: {
+    title: "errors.transcribeSwitchedToVulkanTitle",
+    explanation: (t) => t("errors.transcribeSwitchedToVulkan"),
+  },
 };
 
 export const noticeDisplay = (code: NoticeCode) => NOTICE_DISPLAY[code];

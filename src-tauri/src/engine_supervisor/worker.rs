@@ -8,7 +8,7 @@
 use super::protocol::{
     read_message, write_message, DeviceInfo, DeviceSelector, LoadedInfo, Request, Response,
 };
-use super::{CPU_ONLY_FLAG, LOG_LEVEL_ENV};
+use super::{CPU_ONLY_FLAG, CUDA_DIR_ENV, LOG_LEVEL_ENV, NO_CUDA_FLAG};
 use log::{debug, error, warn, LevelFilter, Log, Metadata, Record};
 use std::fs::File;
 use std::io::{self, BufReader, Write};
@@ -62,10 +62,24 @@ pub fn run() -> i32 {
     // Registering a GPU backend runs its driver code, so this is where a
     // broken driver crashes or hangs, before the hello is answered.
     let cpu_only = std::env::args_os().any(|arg| arg == CPU_ONLY_FLAG);
+    let no_cuda = std::env::args_os().any(|arg| arg == NO_CUDA_FLAG);
     inject_fault("init", !cpu_only);
     let init = if cpu_only {
         transcribe_cpp::init_backends_with(None::<&Path>, BackendMask::CPU)
     } else {
+        if !no_cuda {
+            if let Some(cuda_dir) = std::env::var_os(CUDA_DIR_ENV).map(std::path::PathBuf::from) {
+                if cuda_dir.is_dir() {
+                    if let Err(e) = transcribe_cpp::init_backends(&cuda_dir) {
+                        warn!(
+                            "Failed to initialize optional CUDA transcribe backend from {}: {}; falling back to built-in backends",
+                            cuda_dir.display(),
+                            e
+                        );
+                    }
+                }
+            }
+        }
         transcribe_cpp::init_backends_default()
     };
     // Init only fails when no compute device registered at all, which no
