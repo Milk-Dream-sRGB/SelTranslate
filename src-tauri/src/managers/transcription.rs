@@ -693,6 +693,34 @@ impl TranscriptionManager {
         Ok(())
     }
 
+    /// Ensures `model_id` is loaded in the engine, waiting out any load in
+    /// progress first. No-op when `model_id` is already loaded and no reload
+    /// is pending.
+    pub fn ensure_model_loaded(&self, model_id: &str) -> Result<()> {
+        let mut is_loading = self.is_loading.lock().unwrap();
+        while *is_loading {
+            is_loading = self.loading_condvar.wait(is_loading).unwrap();
+        }
+
+        let reload_pending = self.reload_model_on_next_use.load(Ordering::Acquire);
+        if !reload_pending && self.get_current_model().as_deref() == Some(model_id) {
+            return Ok(());
+        }
+
+        *is_loading = true;
+        let _guard = LoadingGuard {
+            is_loading: self.is_loading.clone(),
+            loading_condvar: self.loading_condvar.clone(),
+        };
+        drop(is_loading);
+
+        if reload_pending {
+            self.reload_model_on_next_use
+                .store(false, Ordering::Release);
+        }
+        self.load_model(model_id)
+    }
+
     /// Starts loading the model in the background unless it's loaded or
     /// loading, and returns whether it did. Only a dictation sets
     /// `raise_notice`: file jobs and Settings report their own failures.
@@ -702,8 +730,11 @@ impl TranscriptionManager {
             return false;
         }
 
+        let selected_model = get_settings(&self.app_handle).selected_model;
         let reload_pending = self.reload_model_on_next_use.load(Ordering::Acquire);
-        if !reload_pending && self.is_model_loaded() {
+        if !reload_pending
+            && self.get_current_model().as_deref() == Some(selected_model.as_str())
+        {
             return false;
         }
 
@@ -1163,6 +1194,30 @@ impl TranscriptionManager {
                 warn!("Language detection: VAD failed: {e:#}");
                 Vec::new()
             })
+    }
+
+    /// Runs Handy's CPU spoken-language detector across all catalog labels on
+    /// the first speech window of `audio`. Returns `Ok(None)` when the
+    /// detector isn't downloaded or there is too little speech.
+    pub fn detect_spoken_language_all(
+        &self,
+        audio: &[f32],
+    ) -> Result<Option<crate::language_detection::Identified>> {
+        let Some(path) = self.model_manager.language_detector_path() else {
+            return Ok(None);
+        };
+        let labels = crate::language_detection::detector_labels();
+        if labels.is_empty() {
+            return Ok(None);
+        }
+        let settings = get_settings(&self.app_handle);
+        let speech = self.detection_speech(&settings, audio);
+        if speech.len() < crate::language_detection::MIN_SPEECH_SAMPLES {
+            return Ok(None);
+        }
+        self.language_detector
+            .identify(&path, &speech, labels)
+            .map(Some)
     }
 
     fn transcribe_cpp(

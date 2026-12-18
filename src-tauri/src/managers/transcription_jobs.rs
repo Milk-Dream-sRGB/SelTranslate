@@ -6,7 +6,7 @@ use log::{error, info, warn};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::cell::Cell;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -62,6 +62,8 @@ struct Jobs {
     retries: VecDeque<i64>,
     /// Entry ids of files waiting to be transcribed.
     files: VecDeque<i64>,
+    /// Optional explicit model ID queued for a specific file entry.
+    job_models: HashMap<i64, String>,
     running: Option<Running>,
 }
 
@@ -83,7 +85,11 @@ impl Jobs {
         let before = self.retries.len() + self.files.len();
         self.retries.retain(|&id| id != entry_id);
         self.files.retain(|&id| id != entry_id);
-        self.retries.len() + self.files.len() != before
+        let removed = self.retries.len() + self.files.len() != before;
+        if removed {
+            self.job_models.remove(&entry_id);
+        }
+        removed
     }
 }
 
@@ -118,6 +124,16 @@ impl TranscriptionJobManager {
     /// Decodes `path` into a recording, then adds it to History and queues
     /// it. The recording exists first, so no entry is ever without audio.
     pub fn transcribe_file(&self, path: PathBuf) -> Result<HistoryEntry> {
+        self.transcribe_file_with_model(path, None)
+    }
+
+    /// Like [`transcribe_file`](Self::transcribe_file), with an optional
+    /// explicit speech model ID for this file.
+    pub fn transcribe_file_with_model(
+        &self,
+        path: PathBuf,
+        model_id: Option<String>,
+    ) -> Result<HistoryEntry> {
         // A malformed file may panic the decoder.
         let samples = catch_unwind(AssertUnwindSafe(|| decode_audio_file(&path))).unwrap_or_else(
             |payload| {
@@ -156,23 +172,29 @@ impl TranscriptionJobManager {
             }
         };
         info!("Queued file transcription for history entry {}", entry.id);
-        self.queue(entry.id, false);
+        self.queue(entry.id, false, model_id);
         Ok(entry)
     }
 
     /// Queues the entry to be transcribed again from its recording, ahead
     /// of any file.
     pub fn retry(&self, entry_id: i64) {
-        self.queue(entry_id, true);
+        self.queue(entry_id, true, None);
     }
 
     /// Queues the entry to be transcribed from its recording, unless it
     /// already is.
-    fn queue(&self, entry_id: i64, retry: bool) {
+    fn queue(&self, entry_id: i64, retry: bool, model_id: Option<String>) {
         {
             let mut jobs = self.lock();
             if jobs.has(entry_id) {
                 return;
+            }
+            if let Some(id) = model_id
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+            {
+                jobs.job_models.insert(entry_id, id);
             }
             if retry {
                 jobs.retries.push_back(entry_id);
@@ -226,7 +248,7 @@ impl TranscriptionJobManager {
 
     fn run_jobs(&self) {
         loop {
-            let (entry_id, cancelled) = {
+            let (entry_id, explicit_model, cancelled) = {
                 let mut jobs = self.lock();
                 let entry_id = loop {
                     if let Some(entry_id) =
@@ -239,19 +261,22 @@ impl TranscriptionJobManager {
                         .wait(jobs)
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
                 };
+                let explicit_model = jobs.job_models.remove(&entry_id);
                 let cancelled = Arc::new(AtomicBool::new(false));
                 jobs.running = Some(Running {
                     entry_id,
                     cancelled: Arc::clone(&cancelled),
                 });
-                (entry_id, cancelled)
+                (entry_id, explicit_model, cancelled)
             };
             self.emit(entry_id, TranscriptionJobStatus::Running { percent: 0 });
 
             // A panic fails only this job; the rest of the loop still has to
             // run, or the model would stay held and the queue stuck.
-            let result = catch_unwind(AssertUnwindSafe(|| self.run_job(entry_id, &cancelled)))
-                .unwrap_or_else(|payload| Err(crashed(payload.as_ref())));
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                self.run_job(entry_id, explicit_model, &cancelled)
+            }))
+            .unwrap_or_else(|payload| Err(crashed(payload.as_ref())));
 
             let idle = {
                 let mut jobs = self.lock();
@@ -298,7 +323,12 @@ impl TranscriptionJobManager {
         }
     }
 
-    fn run_job(&self, entry_id: i64, cancelled: &AtomicBool) -> Result<JobEnd> {
+    fn run_job(
+        &self,
+        entry_id: i64,
+        explicit_model: Option<String>,
+        cancelled: &AtomicBool,
+    ) -> Result<JobEnd> {
         let hm = Arc::clone(&self.app.state::<Arc<HistoryManager>>());
         let tm = Arc::clone(&self.app.state::<Arc<TranscriptionManager>>());
         let entry = tauri::async_runtime::block_on(hm.get_entry_by_id(entry_id))?
@@ -309,13 +339,27 @@ impl TranscriptionJobManager {
             return Err(anyhow!("Recording has no audio samples"));
         }
 
+        // SelTranslate: file entries use the dedicated file-model rules;
+        // dictation retries keep using Handy's dictation model.
+        let target_model = if entry.source_name.is_some() {
+            crate::file_transcription::resolve_model_for_job(
+                &self.app,
+                &tm,
+                &samples,
+                explicit_model.as_deref(),
+            )
+        } else {
+            None
+        };
+
         let control = Control {
             manager: self,
             entry_id: entry.id,
             cancelled,
             percent: Cell::new(0),
         };
-        let Some(Transcription { text, language }) = tm.transcribe_in_chunks(samples, &control)?
+        let Some(Transcription { text, language }) =
+            tm.transcribe_in_chunks_with_model(samples, &control, target_model.as_deref())?
         else {
             return Ok(JobEnd::Cancelled);
         };

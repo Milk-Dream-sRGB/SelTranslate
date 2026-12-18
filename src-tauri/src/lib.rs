@@ -10,6 +10,7 @@ pub mod cli;
 mod clipboard;
 mod commands;
 pub mod engine_supervisor;
+mod file_transcription;
 mod helpers;
 mod hotkeys_pause;
 mod input;
@@ -864,6 +865,9 @@ pub fn run(cli_args: CliArgs) {
             commands::history::retry_history_entry_transcription,
             commands::history::cancel_history_entry_transcription,
             commands::history::transcribe_file,
+            file_transcription::get_file_transcription_settings,
+            file_transcription::set_file_transcription_settings,
+            file_transcription::transcribe_file_with_model,
             commands::history::update_history_limit,
             commands::history::update_recording_retention_period,
             helpers::clamshell::is_laptop,
