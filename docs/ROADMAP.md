@@ -1,6 +1,6 @@
 # SelTranslate roadmap
 
-Planned work, in order. Status as of 2026-12-19 (version 0.2.1).
+Planned work, in order. Status as of 2026-12-19 (version 0.2.2).
 
 ## 1. A separate model for file transcription [Done in 0.2.0]
 
