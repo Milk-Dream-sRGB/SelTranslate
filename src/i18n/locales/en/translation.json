@@ -1498,5 +1498,46 @@
       "selectModel": "Select model...",
       "addOverride": "Add"
     }
+  },
+  "visionSettings": {
+    "title": "Vision (Image Description CLI)",
+    "description": "Default local Vision model and llama-server options used by --describe-image when not overridden on the command line.",
+    "ggufFilter": "GGUF model",
+    "browse": "Browse...",
+    "clear": "Clear",
+    "saveError": "Failed to save Vision settings",
+    "modelPath": {
+      "title": "Vision model (GGUF)",
+      "description": "Multimodal GGUF model file (for example, Qwen3.5-9B-Q8_0.gguf). Selecting a model auto-detects a matching mmproj file in the same folder.",
+      "placeholder": "Path to Vision .gguf model"
+    },
+    "mmprojPath": {
+      "title": "Multimodal projector (mmproj)",
+      "description": "Optional mmproj-*.gguf file. Leave empty to auto-detect next to the selected Vision model.",
+      "placeholder": "Auto-detected next to model"
+    },
+    "noMmprojOffload": {
+      "title": "Keep projector on CPU",
+      "description": "Passes --no-mmproj-offload to llama-server. Saves VRAM for large models (such as 27B on 16 GB VRAM), but slows down smaller models like 9B."
+    },
+    "quantKvCache": {
+      "title": "Quantize KV cache (Q8_0)",
+      "description": "Passes -ctk q8_0 -ctv q8_0 -fa on to llama-server to reduce VRAM usage with Flash Attention."
+    },
+    "maxTokens": {
+      "title": "Max output tokens",
+      "description": "Maximum tokens generated per image (-n). 1024 is recommended so long OCR text on screenshots is not truncated."
+    },
+    "maxTokensDefault": "{{count}} (recommended)",
+    "imageMaxTokens": {
+      "title": "Image token cap",
+      "description": "Optional --image-max-tokens limit for high-resolution images. Model default leaves resolution untouched."
+    },
+    "imageMaxTokensAuto": "Model default",
+    "imageMaxTokensValue": "{{count}} tokens",
+    "parallelSlots": {
+      "title": "Parallel slots",
+      "description": "Number of concurrent llama-server request slots (-np) for batch --describe-image runs."
+    }
   }
 }

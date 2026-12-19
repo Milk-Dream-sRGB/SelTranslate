@@ -407,6 +407,7 @@ pub fn run(app: &AppHandle, args: &CliArgs) -> i32 {
 
     // Resolve engine binary (`llama-server`) and Vision model + mmproj.
     let translate_settings = crate::translate::settings::load(app);
+    let vision_settings = crate::vision::settings::load(app);
     let exe_path = PathBuf::from(&translate_settings.llama_server_path);
     if !exe_path.is_file() {
         emit_top_level_error(
@@ -425,15 +426,27 @@ pub fn run(app: &AppHandle, args: &CliArgs) -> i32 {
         return EXIT_RUNTIME_ERROR;
     }
 
-    let model_path = match &args.vision_model {
-        Some(p) if p.is_file() => p.clone(),
+    let resolved_model_arg = args.vision_model.clone().or_else(|| {
+        let saved = vision_settings.model_path.trim();
+        if saved.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(saved))
+        }
+    });
+
+    let model_path = match resolved_model_arg {
+        Some(p) if p.is_file() => p,
         Some(p) => {
             emit_top_level_error(
                 args,
                 &CliError {
                     code: "vision_model_not_found".into(),
                     message: format!("Vision model not found: '{}'.", p.display()),
-                    suggestion: Some("Pass an existing GGUF file to --vision-model.".into()),
+                    suggestion: Some(
+                        "Pass an existing GGUF file to --vision-model or configure it in Settings -> Translate -> Vision."
+                            .into(),
+                    ),
                 },
             );
             return EXIT_USAGE_OR_INPUT;
@@ -445,7 +458,7 @@ pub fn run(app: &AppHandle, args: &CliArgs) -> i32 {
                     code: "vision_model_missing".into(),
                     message: "No Vision model specified.".into(),
                     suggestion: Some(
-                        "Pass --vision-model <MODEL.gguf> (and optionally --mmproj <MMPROJ.gguf>)."
+                        "Pass --vision-model <MODEL.gguf> or configure a default Vision model in Settings -> Translate -> Vision."
                             .into(),
                     ),
                 },
@@ -468,7 +481,18 @@ pub fn run(app: &AppHandle, args: &CliArgs) -> i32 {
             return EXIT_USAGE_OR_INPUT;
         }
         None => {
-            let found = find_mmproj_for_model(&model_path);
+            let saved_mmproj = vision_settings.mmproj_path.trim();
+            let from_settings = if !saved_mmproj.is_empty() && args.vision_model.is_none() {
+                let p = PathBuf::from(saved_mmproj);
+                if p.is_file() {
+                    Some(p)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let found = from_settings.or_else(|| find_mmproj_for_model(&model_path));
             if found.is_none() {
                 eprintln!(
                     "warning [mmproj_not_found]: no mmproj*.gguf found next to '{}'; continuing without --mmproj",
@@ -602,11 +626,20 @@ pub fn run(app: &AppHandle, args: &CliArgs) -> i32 {
     }
 
     // Start llama-server ONCE for the whole batch.
+    let no_mmproj_offload = args.no_mmproj_offload || vision_settings.no_mmproj_offload;
+    let quant_kv_cache = args.quant_kv_cache || vision_settings.quant_kv_cache;
     let max_tokens = args
         .max_tokens
         .filter(|&n| n > 0)
-        .unwrap_or(DEFAULT_VISION_MAX_TOKENS);
-    let slots = args.slots.filter(|&n| n > 0).unwrap_or(1);
+        .unwrap_or(vision_settings.max_tokens.max(1));
+    let image_max_tokens = args
+        .image_max_tokens
+        .filter(|&n| n > 0)
+        .or_else(|| (vision_settings.image_max_tokens > 0).then_some(vision_settings.image_max_tokens));
+    let slots = args
+        .slots
+        .filter(|&n| n > 0)
+        .unwrap_or(vision_settings.parallel_slots.max(1));
     let log_dir = crate::portable::app_log_dir(app).unwrap_or_else(|_| std::env::temp_dir());
     let server_config = ServerConfig {
         exe_path,
@@ -617,9 +650,9 @@ pub fn run(app: &AppHandle, args: &CliArgs) -> i32 {
         chat_format: chat_format_for(&model_path),
         cpu_only: false,
         mmproj_path: mmproj_path.clone(),
-        no_mmproj_offload: args.no_mmproj_offload,
-        quant_kv_cache: args.quant_kv_cache,
-        image_max_tokens: args.image_max_tokens,
+        no_mmproj_offload,
+        quant_kv_cache,
+        image_max_tokens,
         batch_size: Some(DEFAULT_VISION_BATCH_SIZE),
         ubatch_size: Some(DEFAULT_VISION_UBATCH_SIZE),
         parallel_slots: Some(slots),
@@ -633,8 +666,8 @@ pub fn run(app: &AppHandle, args: &CliArgs) -> i32 {
         model_name,
         mmproj_name.as_deref().unwrap_or("none"),
         slots,
-        args.quant_kv_cache,
-        args.no_mmproj_offload,
+        quant_kv_cache,
+        no_mmproj_offload,
     );
     let (port, api_key) = match server.ensure_running(&server_config) {
         Ok(endpoint) => endpoint,

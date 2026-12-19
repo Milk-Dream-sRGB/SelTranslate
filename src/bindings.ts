@@ -1399,6 +1399,23 @@ async setFileTranscriptionSettings(settings: FileTranscriptionSettings) : Promis
     else return { status: "error", error: e  as any };
 }
 },
+async getVisionSettings() : Promise<VisionSettings> {
+    return await TAURI_INVOKE("get_vision_settings");
+},
+async setVisionSettings(settings: VisionSettings) : Promise<Result<VisionSettings, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_vision_settings", { settings }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Auto-detect a matching `mmproj*.gguf` next to `model_path`.
+ */
+async visionDetectMmproj(modelPath: string) : Promise<string | null> {
+    return await TAURI_INVOKE("vision_detect_mmproj", { modelPath });
+},
 /**
  * Adds an audio or video file to History and queues its transcription with an
  * optional explicit model ID.
@@ -1700,6 +1717,38 @@ export type KeyboardDiagnosticReport = { secure_input_enabled: boolean; culprit_
  */
 key_down: number; key_up: number; flags_changed: number; mouse: number; duration_ms: number }
 export type FileTranscriptionSettings = { default_model: string; language_overrides: Partial<{ [key in string]: string }>; last_selected_model: string; auto_select_by_language: boolean }
+/**
+ * Configuration for local Vision GGUF models (`--describe-image` and Settings UI).
+ */
+export type VisionSettings = {
+/**
+ * Default Vision GGUF model path (e.g. `Qwen3.5-9B-Q8_0.gguf`).
+ */
+model_path: string;
+/**
+ * Multimodal projector GGUF path (`mmproj-*.gguf`). Empty means auto-discover next to the model.
+ */
+mmproj_path: string;
+/**
+ * Keep the multimodal projector on CPU (`--no-mmproj-offload`) to save VRAM for large models.
+ */
+no_mmproj_offload: boolean;
+/**
+ * Quantize KV cache to Q8_0 with Flash Attention (`-ctk q8_0 -ctv q8_0 -fa on`).
+ */
+quant_kv_cache: boolean;
+/**
+ * Default max output tokens per image (`-n`, default: 1024).
+ */
+max_tokens: number;
+/**
+ * Optional image token cap (`--image-max-tokens`); 0 means model default.
+ */
+image_max_tokens: number;
+/**
+ * Parallel request slots (`-np`, default: 1).
+ */
+parallel_slots: number }
 export type KeyboardImplementation = "tauri" | "handy_keys" | 
 /**
  * No built-in global shortcuts; trigger Handy via CLI flags or signals

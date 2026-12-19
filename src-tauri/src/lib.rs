@@ -40,6 +40,7 @@ mod translate;
 mod tray;
 mod tray_i18n;
 mod utils;
+mod vision;
 pub mod webkit_renderer;
 
 pub use cli::CliArgs;
@@ -693,6 +694,9 @@ pub fn run(cli_args: CliArgs) {
             file_transcription::get_file_transcription_settings,
             file_transcription::set_file_transcription_settings,
             file_transcription::transcribe_file_with_model,
+            vision::get_vision_settings,
+            vision::set_vision_settings,
+            vision::vision_detect_mmproj,
             commands::history::update_history_limit,
             commands::history::update_recording_retention_period,
             helpers::clamshell::is_laptop,
