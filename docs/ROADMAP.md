@@ -1,6 +1,6 @@
 # SelTranslate roadmap
 
-Planned work, in order. Status as of 2026-12-19 (version 0.2.0).
+Planned work, in order. Status as of 2026-12-19 (version 0.2.1).
 
 ## 1. A separate model for file transcription [Done in 0.2.0]
 
@@ -83,21 +83,25 @@ The Windows stuck-key fix lives in `src-tauri/vendor/handy-keys` (see
 - Once upstream releases the fix: delete the vendored copy and its
   `[patch.crates-io]` line.
 
-## 5. Vision image transcriber and tagger (Agent-First CLI + UI settings)
+## 5. Vision image transcriber and tagger (Agent-First CLI + UI settings) [Done in 0.2.1]
 
 Local image description and tagging built on top of SelTranslate's bundled
 `llama-server` (`--mmproj` multimodal support).
 
-1. **Mandatory Phase 1 — Research & live benchmark:** Deep research and live
-   testing of local Vision GGUF models on the owner's RTX 5070 Ti (16 GB VRAM)
-   against real samples from his large image library, prioritizing maximum
-   detail comprehension and tagging accuracy (even if inference is slightly
-   slower per image).
-2. **Phase 2 — Design & implementation (after choosing the model):** Build a
-   dense Agent-First CLI (clean JSON / JSONL on `stdout`, logs on `stderr`,
-   single-VRAM-load batch processing, structured output for descriptions and
-   tags) plus neat UI settings for manual use, kept in separate modules for a
-   minimal diff against upstream Handy.
+1. **Phase 1 — Research & live benchmark [Done]:** Benchmarked local Vision
+   GGUF models on RTX 5070 Ti (16 GB VRAM) against real photo samples.
+   Selected `Qwen3.5-9B-Q8_0.gguf` + `mmproj-Qwen3.5-9B-F16.gguf` as the
+   default workhorse and `Qwen3.5-27B-UD-Q3_K_XL.gguf` +
+   `mmproj-Qwen3.5-27B-F16.gguf` (with `--no-mmproj-offload`) for maximum
+   quality.
+2. **Phase 2 — Implementation [Done in 0.2.1]:** Extended `ServerConfig` in
+   `llama-server` with optional Vision flags (`--mmproj`,
+   `--no-mmproj-offload`, `-fa on -ctk q8_0 -ctv q8_0`, `--image-max-tokens`,
+   `-np`, `-n`), built the Agent-First `--describe-image` batch CLI (clean
+   JSON/JSONL on `stdout`, logs on `stderr`, `sha256` + `sha256_prefix`,
+   `--resume`, streaming hashing/reads, slot-scaled context), and added the
+   **Vision** section under **Settings -> Translate** with automatic `mmproj`
+   discovery.
 
 ## Release checklist
 
