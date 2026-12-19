@@ -342,6 +342,14 @@ impl SelTranslateSettings {
             ctx_size: self.ctx_size,
             log_path,
             cpu_only: false,
+            mmproj_path: None,
+            no_mmproj_offload: false,
+            quant_kv_cache: false,
+            image_max_tokens: None,
+            batch_size: None,
+            ubatch_size: None,
+            parallel_slots: None,
+            max_tokens: None,
         }
     }
 
