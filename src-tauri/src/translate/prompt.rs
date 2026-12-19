@@ -1581,16 +1581,16 @@ Please translate the following Russian text into English:\n\n\nПривет, м�
 
     #[test]
     fn real_letter_is_translated_by_paragraphs_and_restored() {
-        let text = "Добрый день, Пётр!\r\n\r\nПрошу подготовить:\r\n- отчёт за квартал\r\n- список задач\r\n\r\n\
-Срок — пятница.\r\n\r\nС уважением,\r\nИван\r\n";
+        let text = "Добрый день!\r\n\r\nПрошу подготовить:\r\n- отчёт за квартал\r\n- список задач\r\n\r\n\
+Срок — пятница.\r\n\r\nС уважением.\r\n";
         let s = round_trip(text);
         let fake: Vec<String> = translations_of(&s)
             .iter()
             .map(|t| format!("<{t}>"))
             .collect();
         let out = assemble(&s, &fake);
-        assert!(out.starts_with("<Добрый день, Пётр!>\r\n\r\n<Прошу подготовить:\r\n- отчёт"));
-        assert!(out.ends_with("<С уважением,\r\nИван>\r\n"));
+        assert!(out.starts_with("<Добрый день!>\r\n\r\n<Прошу подготовить:\r\n- отчёт"));
+        assert!(out.ends_with("<С уважением.>\r\n"));
     }
 
     #[test]

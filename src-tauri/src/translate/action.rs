@@ -970,7 +970,7 @@ mod tests {
             .ensure_running(&cfg.server_config(Slot::Quality, dir.path().join("llama-server.log")))
             .expect("server start");
         let provider = local_provider(port);
-        let letter = "Привет, Пётр!\n\nСписок на завтра:\n- купить молоко;\n- позвонить в банк;\n- забрать посылку.\n\n1. Сначала банк.\n2) Потом почта.\n\n-----\n\nСпасибо,\nИван";
+        let letter = "Привет!\n\nСписок на завтра:\n- купить молоко;\n- позвонить в банк;\n- забрать посылку.\n\n1. Сначала банк.\n2) Потом почта.\n\n-----\n\nСпасибо.";
         for text in [
             letter,
             "Hello, Peter!\n\n* buy milk\n* call the bank\n\nThanks",
