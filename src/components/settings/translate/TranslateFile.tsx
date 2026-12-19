@@ -148,10 +148,10 @@ export const TranslateFile: React.FC<TranslateFileProps> = ({
     : undefined;
 
   return (
-    <SettingsGroup
-      title={t("translateSettings.file.title")}
-      description={t("translateSettings.file.description")}
-    >
+    <SettingsGroup title={t("translateSettings.file.title")}>
+      <div className="px-4 py-3 text-xs text-ink-3 leading-relaxed">
+        {t("translateSettings.file.description")}
+      </div>
       <div className="px-4 py-3 flex items-center gap-3">
         <Button
           variant="secondary"
@@ -182,8 +182,11 @@ export const TranslateFile: React.FC<TranslateFileProps> = ({
           )}
           <Dropdown
             options={[
-              { value: "fast", label: t("translateSettings.slot.fast") },
-              { value: "quality", label: t("translateSettings.slot.quality") },
+              { value: "fast", label: t("translateSettings.models.fast.title") },
+              {
+                value: "quality",
+                label: t("translateSettings.models.quality.title"),
+              },
             ]}
             selectedValue={slot}
             onSelect={(value) => onSlotChange(value as Slot)}
