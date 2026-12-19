@@ -29,14 +29,19 @@ mod worker;
 
 pub use protocol::{DeviceInfo, DeviceSelector, LoadedInfo};
 pub use supervisor::{
-    CancelMark, EngineError, EngineSupervisor, Finalized, LoadSpec, StreamHandle, StreamProgress,
-    Unloading,
+    CancelMark, CudaPaths, EngineError, EngineSupervisor, Finalized, LoadSpec, StreamHandle,
+    StreamProgress, Unloading,
 };
 
 /// Hidden first argument that turns the executable into a worker.
 pub const WORKER_FLAG: &str = "--transcribe-worker";
 /// Worker argument: register only the CPU backends.
 const CPU_ONLY_FLAG: &str = "--cpu-only";
+/// Worker argument: skip loading the optional downloaded CUDA backend.
+const NO_CUDA_FLAG: &str = "--no-cuda";
+/// Environment variable pointing the worker at the optional downloaded CUDA
+/// backend directory (`ggml-cuda.dll`).
+const CUDA_DIR_ENV: &str = "SELTRANSLATE_TRANSCRIBE_CUDA_DIR";
 const LOG_LEVEL_ENV: &str = "HANDY_TRANSCRIBE_WORKER_LOG";
 
 /// Whether this process was launched as a transcription worker. Checked in

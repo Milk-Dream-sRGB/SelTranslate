@@ -12,7 +12,7 @@
 [package]
 edition = "2021"
 name = "handy-keys"
-version = "0.3.5"
+version = "0.3.6"
 build = false
 autolib = false
 autobins = false
@@ -71,6 +71,9 @@ path = "tests/synthetic_input.rs"
 [dependencies.bitflags]
 version = "2"
 features = ["serde"]
+
+[dependencies.log]
+version = "0.4"
 
 [dependencies.serde]
 version = "1"

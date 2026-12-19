@@ -45,6 +45,8 @@ import {
   EntrySpeakersPanel,
   SpeakersEntryButton,
 } from "../translate/HistorySpeakers";
+// SelTranslate: dedicated file transcription model bar.
+import { FileTranscriptionBar } from "../file-transcription/FileTranscriptionBar";
 import {
   pickAndTranscribeFiles,
   useFileReadsStore,
@@ -378,6 +380,7 @@ export const HistorySettings: React.FC = () => {
             />
           </div>
         </div>
+        <FileTranscriptionBar />
         <div className="bg-background border border-line rounded-lg overflow-visible">
           {content}
         </div>

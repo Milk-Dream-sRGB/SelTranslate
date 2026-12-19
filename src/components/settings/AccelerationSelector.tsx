@@ -5,6 +5,7 @@ import { Dropdown, type DropdownOption } from "../ui/Dropdown";
 import { useSettings } from "../../hooks/useSettings";
 import { commands } from "@/bindings";
 import type { TranscribeAcceleratorSetting } from "@/bindings";
+import { useTranscribeCudaStore } from "./transcribe-cuda/transcribeCudaStore";
 
 interface AccelerationSelectorProps {
   descriptionMode?: "tooltip" | "inline";
@@ -43,6 +44,7 @@ export const AccelerationSelector: FC<AccelerationSelectorProps> = ({
 }) => {
   const { t } = useTranslation();
   const { getSetting, updateSetting, isUpdating } = useSettings();
+  const cudaRevision = useTranscribeCudaStore((state) => state.revision);
 
   const [transcribeOptions, setTranscribeOptions] = useState<DropdownOption[]>(
     [],
@@ -77,7 +79,7 @@ export const AccelerationSelector: FC<AccelerationSelectorProps> = ({
       }
       setTranscribeOptions(opts);
     });
-  }, [t]);
+  }, [t, cudaRevision]);
 
   const currentAccelerator = getSetting("transcribe_accelerator") ?? "auto";
   const currentGpuDevice = getSetting("transcribe_gpu_device") ?? null;

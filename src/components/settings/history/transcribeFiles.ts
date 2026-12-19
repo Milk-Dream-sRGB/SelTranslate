@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { notify } from "@/stores/noticeStore";
 import i18n from "@/i18n";
 import { commands } from "@/bindings";
+import { useFileTranscriptionStore } from "../file-transcription/fileTranscriptionStore";
 
 // What the file picker offers. Dropped files of any type are still tried.
 const MEDIA_EXTENSIONS = [
@@ -48,10 +49,19 @@ export const transcribeFiles = async (paths: string[]): Promise<number> => {
   useFileReadsStore.setState((state) => ({
     reads: [...[...reads].reverse(), ...state.reads],
   }));
+  const fileSettings = useFileTranscriptionStore.getState().settings;
+  const selectedFileModel =
+    fileSettings &&
+    !fileSettings.auto_select_by_language &&
+    fileSettings.last_selected_model
+      ? fileSettings.last_selected_model
+      : null;
   let added = 0;
   for (const [index, path] of paths.entries()) {
     // Its audio is read in full before it appears in History.
-    const result = await commands.transcribeFile(path).finally(() => {
+    const result = await commands
+      .transcribeFileWithModel(path, selectedFileModel)
+      .finally(() => {
       useFileReadsStore.setState((state) => ({
         reads: state.reads.filter((read) => read.id !== reads[index].id),
       }));

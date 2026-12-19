@@ -33,7 +33,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_specta::Event;
-use transcribe_cpp::{Backend, RunOptions, Task, Transcript};
+use transcribe_cpp::{Backend, RunOptions, Task, TimestampKind, Transcript};
 
 mod chunked;
 mod job;
@@ -282,8 +282,27 @@ pub struct TranscriptionManager {
 
 impl TranscriptionManager {
     pub fn new(app_handle: &AppHandle, model_manager: Arc<ModelManager>) -> Result<Self> {
+        let engine = EngineSupervisor::new(!transcribe_gpu_disabled_for_host());
+        let initial_cuda = crate::portable::app_data_dir(app_handle)
+            .ok()
+            .and_then(|dir| {
+                let enabled = get_settings(app_handle).transcribe_cuda_enabled;
+                crate::transcribe_cuda::active_cuda_paths(&dir, enabled)
+            });
+        engine.set_cuda_paths(initial_cuda);
+        {
+            let app_for_notice = app_handle.clone();
+            engine.set_on_cuda_fallback(move |reason| {
+                notices::raise_without_overlay(
+                    &app_for_notice,
+                    Notice::new(NoticeCode::TranscribeSwitchedToVulkan, NoticeSource::Model)
+                        .with_detail(reason.to_string()),
+                );
+            });
+        }
+
         let manager = Self {
-            engine: EngineSupervisor::new(!transcribe_gpu_disabled_for_host()),
+            engine,
             model_manager,
             app_handle: app_handle.clone(),
             current_model_id: Arc::new(Mutex::new(None)),
@@ -484,6 +503,45 @@ impl TranscriptionManager {
             },
         );
         unloading
+    }
+
+    /// Apply changes to the optional CUDA backend (installed, toggled, or
+    /// uninstalled): updates worker paths, clears any prior CUDA fallback
+    /// notice, and unloads the currently loaded model so the next transcription
+    /// picks up the updated backend.
+    pub fn refresh_cuda_backend(&self) {
+        let cuda_paths = crate::portable::app_data_dir(&self.app_handle)
+            .ok()
+            .and_then(|dir| {
+                let enabled = get_settings(&self.app_handle).transcribe_cuda_enabled;
+                crate::transcribe_cuda::active_cuda_paths(&dir, enabled)
+            });
+        self.engine.set_cuda_paths(cuda_paths);
+        self.engine.retry_gpu("CUDA backend updated");
+        notices::clear_matching(
+            &self.app_handle,
+            NoticeSource::Model,
+            Some(NoticeCode::TranscribeSwitchedToVulkan),
+        );
+        let _ = self.unload_model();
+    }
+
+    /// Whether the optional CUDA backend has fallen back to Vulkan in this run.
+    pub fn is_cuda_unavailable(&self) -> bool {
+        self.engine.is_cuda_unavailable()
+    }
+
+    /// Unload the active model and wait for the worker process to exit so
+    /// Windows releases any open DLL handles (e.g. before replacing CUDA DLLs).
+    pub fn unload_and_wait(&self) {
+        self.begin_unload().wait();
+    }
+
+    /// Clear CUDA paths and wait for any active worker to exit before
+    /// uninstalling the CUDA package directory.
+    pub fn disable_cuda_and_wait_unload(&self) {
+        self.engine.set_cuda_paths(None);
+        self.begin_unload().wait();
     }
 
     fn now_ms() -> u64 {
@@ -693,6 +751,34 @@ impl TranscriptionManager {
         Ok(())
     }
 
+    /// Ensures `model_id` is loaded in the engine, waiting out any load in
+    /// progress first. No-op when `model_id` is already loaded and no reload
+    /// is pending.
+    pub fn ensure_model_loaded(&self, model_id: &str) -> Result<()> {
+        let mut is_loading = self.is_loading.lock().unwrap();
+        while *is_loading {
+            is_loading = self.loading_condvar.wait(is_loading).unwrap();
+        }
+
+        let reload_pending = self.reload_model_on_next_use.load(Ordering::Acquire);
+        if !reload_pending && self.get_current_model().as_deref() == Some(model_id) {
+            return Ok(());
+        }
+
+        *is_loading = true;
+        let _guard = LoadingGuard {
+            is_loading: self.is_loading.clone(),
+            loading_condvar: self.loading_condvar.clone(),
+        };
+        drop(is_loading);
+
+        if reload_pending {
+            self.reload_model_on_next_use
+                .store(false, Ordering::Release);
+        }
+        self.load_model(model_id)
+    }
+
     /// Starts loading the model in the background unless it's loaded or
     /// loading, and returns whether it did. Only a dictation sets
     /// `raise_notice`: file jobs and Settings report their own failures.
@@ -702,8 +788,11 @@ impl TranscriptionManager {
             return false;
         }
 
+        let selected_model = get_settings(&self.app_handle).selected_model;
         let reload_pending = self.reload_model_on_next_use.load(Ordering::Acquire);
-        if !reload_pending && self.is_model_loaded() {
+        if !reload_pending
+            && self.get_current_model().as_deref() == Some(selected_model.as_str())
+        {
             return false;
         }
 
@@ -772,11 +861,10 @@ impl TranscriptionManager {
         current_model.clone()
     }
 
-    /// The compute backend the currently-loaded engine is bound to, for
-    /// diagnostics (e.g. confirming `--device-index` actually bound a GPU rather
-    /// than falling back to CPU/auto); `None` when no model is loaded.
-    pub fn current_backend(&self) -> Option<String> {
-        self.engine.loaded().map(|info| info.backend)
+    /// Runtime metadata and capabilities of the currently-loaded engine, or
+    /// `None` when no model is loaded.
+    pub fn loaded_info(&self) -> Option<LoadedInfo> {
+        self.engine.loaded()
     }
 
     /// Whether a file job is queued or running, which holds the model.
@@ -982,6 +1070,108 @@ impl TranscriptionManager {
         Ok(self.complete(Instant::now(), audio, None)?.text)
     }
 
+    /// SelTranslate CLI: transcribe a whole clip while preserving chunk start
+    /// offsets, per-chunk `Transcript`s (segments/words/tokens), and loaded
+    /// device/capability metadata. When `keep_loaded` is true, skips
+    /// `maybe_unload_immediately` so batch runs keep the model hot in VRAM.
+    pub fn transcribe_detailed(
+        &self,
+        audio: Vec<f32>,
+        timestamps: TimestampKind,
+        language_override: Option<&str>,
+        keep_loaded: bool,
+    ) -> Result<DetailedBatchOutcome> {
+        let mark = self.engine.cancel_mark();
+        self.touch_activity();
+
+        {
+            let mut is_loading = self.is_loading.lock().unwrap();
+            while *is_loading {
+                is_loading = self.loading_condvar.wait(is_loading).unwrap();
+            }
+        }
+        let Some(info) = self.engine.loaded() else {
+            return Err(anyhow::anyhow!("Model is not loaded for transcription."));
+        };
+
+        if audio.is_empty() {
+            if !keep_loaded {
+                self.maybe_unload_immediately("empty audio");
+            }
+            return Ok(DetailedBatchOutcome {
+                text: String::new(),
+                language: None,
+                chunks: Vec::new(),
+                loaded_info: info,
+            });
+        }
+
+        let mut settings = get_settings(&self.app_handle);
+        if let Some(lang) = language_override {
+            let trimmed = lang.trim();
+            if !trimmed.is_empty() {
+                settings.selected_language = trimmed.to_ascii_lowercase();
+            }
+        }
+        let active_model = self
+            .get_current_model()
+            .unwrap_or_else(|| settings.selected_model.clone());
+        let plan = self.language_plan(&settings, &active_model, &info);
+        let mut setup = self.setup_for(&info, &settings, &plan, &audio);
+        setup.run_options.timestamps = timestamps;
+
+        let (chunks, setup) =
+            match batch_decode(ModelTraits::of(&info), settings.long_form_chunking) {
+                BatchDecode::Chunked => ChunkedDecode::decode_clip_with_offsets(
+                    self,
+                    mark,
+                    ChunkSetup::Ready(Box::new(setup)),
+                    audio,
+                    &active_model,
+                    settings.vad_backend,
+                )
+                .map_err(engine_error)?,
+                BatchDecode::Whole => {
+                    let transcript = self
+                        .run_batch(mark, audio, &setup.run_options, &active_model)
+                        .map_err(engine_error)?;
+                    (vec![(0i64, transcript)], setup)
+                }
+            };
+
+        let model_detected_language = agreed_language_pairs(&chunks);
+        let raw_text = if chunks.len() == 1 {
+            chunks[0].1.text.clone()
+        } else {
+            chunking::join_transcripts(
+                &chunks
+                    .iter()
+                    .map(|(_, t)| t.text.as_str())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let spoken_language = setup.spoken_language(model_detected_language.as_deref());
+        let final_text = finish_text(
+            RunOutcome {
+                setup,
+                text: raw_text,
+                model_detected_language,
+            },
+            &settings,
+        );
+
+        if !keep_loaded {
+            self.maybe_unload_immediately("transcription");
+        }
+
+        Ok(DetailedBatchOutcome {
+            text: final_text,
+            language: Some(spoken_language),
+            chunks,
+            loaded_info: info,
+        })
+    }
+
     /// Transcribe a finished recording: what its live decode produced, or a
     /// batch run of the whole recording when there is no live result.
     pub fn transcribe_recording(&self, samples: Vec<f32>) -> Result<Transcription> {
@@ -1165,6 +1355,30 @@ impl TranscriptionManager {
             })
     }
 
+    /// Runs Handy's CPU spoken-language detector across all catalog labels on
+    /// the first speech window of `audio`. Returns `Ok(None)` when the
+    /// detector isn't downloaded or there is too little speech.
+    pub fn detect_spoken_language_all(
+        &self,
+        audio: &[f32],
+    ) -> Result<Option<crate::language_detection::Identified>> {
+        let Some(path) = self.model_manager.language_detector_path() else {
+            return Ok(None);
+        };
+        let labels = crate::language_detection::detector_labels();
+        if labels.is_empty() {
+            return Ok(None);
+        }
+        let settings = get_settings(&self.app_handle);
+        let speech = self.detection_speech(&settings, audio);
+        if speech.len() < crate::language_detection::MIN_SPEECH_SAMPLES {
+            return Ok(None);
+        }
+        self.language_detector
+            .identify(&path, &speech, labels)
+            .map(Some)
+    }
+
     fn transcribe_cpp(
         &self,
         mark: CancelMark,
@@ -1227,6 +1441,9 @@ impl TranscriptionManager {
                 if echoes_vocabulary(&transcript.text, &run_options.vocabulary) {
                     info!("The model returned the custom words, not speech; dropping them");
                     transcript.text.clear();
+                    transcript.segments.clear();
+                    transcript.words.clear();
+                    transcript.tokens.clear();
                 }
                 transcript
             })
@@ -1247,6 +1464,15 @@ pub struct Transcription {
     /// The language it ran in and how that was chosen; `None` when there was
     /// no audio to run.
     pub language: Option<LanguageDecision>,
+}
+
+/// Detailed result returned by [`TranscriptionManager::transcribe_detailed`]
+/// for headless CLI output (timestamps, subtitles, and GPU diagnostics).
+pub struct DetailedBatchOutcome {
+    pub text: String,
+    pub language: Option<LanguageDecision>,
+    pub chunks: Vec<(i64, Transcript)>,
+    pub loaded_info: LoadedInfo,
 }
 
 /// What one transcription decoded (live or in batch), with how its runs were
@@ -1428,6 +1654,14 @@ fn agreed_language(transcripts: &[Transcript]) -> Option<String> {
         .next()
         .flatten()
         .filter(|first| detected.all(|language| language.as_ref() == Some(first)))
+}
+
+fn agreed_language_pairs(chunks: &[(i64, Transcript)]) -> Option<String> {
+    let mut detected = chunks.iter().map(|(_, t)| t.language.as_deref());
+    let first = detected.next().flatten()?;
+    detected
+        .all(|language| language == Some(first))
+        .then(|| first.to_string())
 }
 
 fn emit_stream_text(app_handle: &AppHandle, committed: &str, tentative: &str) {
@@ -1868,6 +2102,11 @@ pub fn report_compute_devices(tm: &TranscriptionManager) {
     }
 }
 
+/// Structured list of transcribe-cpp compute devices for `--list-devices --json`.
+pub fn list_compute_devices(tm: &TranscriptionManager) -> Result<Vec<DeviceInfo>> {
+    transcribe_compute_devices(&tm.engine)
+}
+
 /// Human-readable list of the transcribe-cpp compute devices, for the
 /// `--list-devices` flag. The reported `index` is the value to pass to
 /// `--device-index`. Errors if the devices could not be listed.
@@ -1965,22 +2204,52 @@ fn available_transcribe_accelerators(gpu_disabled: bool) -> Vec<String> {
     }
 }
 
+fn backend_badge(kind: &str) -> String {
+    match kind.to_ascii_lowercase().as_str() {
+        "cuda" => "CUDA".to_string(),
+        "vulkan" => "Vulkan".to_string(),
+        "metal" => "Metal".to_string(),
+        "rocm" => "ROCm".to_string(),
+        "sycl" => "SYCL".to_string(),
+        _ => kind.to_uppercase(),
+    }
+}
+
+fn format_gpu_device_options(devices: Vec<DeviceInfo>) -> Vec<GpuDeviceOption> {
+    let gpus: Vec<DeviceInfo> = devices.into_iter().filter(DeviceInfo::is_gpu).collect();
+    let mut kinds: Vec<String> = gpus
+        .iter()
+        .map(|d| d.kind.to_ascii_lowercase())
+        .filter(|k| !k.is_empty())
+        .collect();
+    kinds.sort();
+    kinds.dedup();
+    let show_backend = kinds.len() > 1;
+
+    gpus.into_iter()
+        .map(|d| {
+            let base = d.label().to_string();
+            let name = if show_backend && !d.kind.is_empty() {
+                format!("{base} [{}]", backend_badge(&d.kind))
+            } else {
+                base
+            };
+            GpuDeviceOption {
+                id: d.key,
+                name,
+                total_vram_mb: (d.memory_total / (1024 * 1024)) as usize,
+            }
+        })
+        .collect()
+}
+
 fn gpu_device_options(engine: &EngineSupervisor) -> Vec<GpuDeviceOption> {
     // GPU compute devices as the latest worker listed them, so a GPU that
     // comes back is picked up. `id` is a persistent identity key, never the
     // process-local registry index. It uses the backend's device_id where
     // available and its name otherwise (Metal). `total_vram_mb` is 0 when the
     // backend does not report capacity. Empty if listing failed.
-    transcribe_compute_devices(engine)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(DeviceInfo::is_gpu)
-        .map(|d| GpuDeviceOption {
-            id: d.key.clone(),
-            name: d.label().to_string(),
-            total_vram_mb: (d.memory_total / (1024 * 1024)) as usize,
-        })
-        .collect()
+    format_gpu_device_options(transcribe_compute_devices(engine).unwrap_or_default())
 }
 
 #[derive(Serialize, Clone, Debug, Type)]
@@ -2479,6 +2748,33 @@ mod tests {
             assert!(!echoes_vocabulary(speech, &words), "{speech}");
         }
         assert!(!echoes_vocabulary("Handy Qwen VRAM", &[]));
+    }
+
+    #[test]
+    fn format_gpu_device_options_adds_backend_badge_only_when_mixed() {
+        let make_gpu = |kind: &str, name: &str| DeviceInfo {
+            name: name.to_string(),
+            description: "NVIDIA GeForce RTX 5070 Ti".to_string(),
+            kind: kind.to_string(),
+            device_type: transcribe_cpp::DeviceType::Gpu,
+            device_id: Some("0000:01:00.0".to_string()),
+            device_uuid: None,
+            memory_total: 16 * 1024 * 1024 * 1024,
+            index: Some(0),
+            key: format!("[\"{kind}\",\"id\",\"0000:01:00.0\"]"),
+        };
+
+        let single = format_gpu_device_options(vec![make_gpu("vulkan", "Vulkan0")]);
+        assert_eq!(single.len(), 1);
+        assert_eq!(single[0].name, "NVIDIA GeForce RTX 5070 Ti");
+
+        let mixed = format_gpu_device_options(vec![
+            make_gpu("cuda", "CUDA0"),
+            make_gpu("vulkan", "Vulkan0"),
+        ]);
+        assert_eq!(mixed.len(), 2);
+        assert_eq!(mixed[0].name, "NVIDIA GeForce RTX 5070 Ti [CUDA]");
+        assert_eq!(mixed[1].name, "NVIDIA GeForce RTX 5070 Ti [Vulkan]");
     }
 }
 

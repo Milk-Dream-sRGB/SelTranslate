@@ -19,7 +19,7 @@ use crate::settings::AppSettings;
 use policy::ModelLanguages;
 
 /// The detector's labels, from the catalog.
-fn detector_labels() -> &'static [String] {
+pub(crate) fn detector_labels() -> &'static [String] {
     crate::catalog::LANGUAGE_DETECTOR
         .as_ref()
         .map(|detector| detector.labels.as_slice())
@@ -66,11 +66,11 @@ pub fn status_for(
 }
 
 /// The detector rejects less speech than this (`InputTooShort`).
-const MIN_SPEECH_SAMPLES: usize = 16_000 / 2;
+pub(crate) const MIN_SPEECH_SAMPLES: usize = 16_000 / 2;
 
 /// A pick less than this many times as likely as the runner-up is logged as
 /// uncertain (with two languages: p < 0.6). It is used either way.
-const UNSURE_RATIO: f32 = 1.5;
+pub(crate) const UNSURE_RATIO: f32 = 1.5;
 
 /// How a transcription's language was chosen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

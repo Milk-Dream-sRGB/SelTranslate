@@ -40,6 +40,17 @@ impl TranscriptionManager {
         audio: Vec<f32>,
         control: &dyn ChunkControl,
     ) -> Result<Option<Transcription>> {
+        self.transcribe_in_chunks_with_model(audio, control, None)
+    }
+
+    /// Like [`transcribe_in_chunks`](Self::transcribe_in_chunks), but loads
+    /// `model_id` (when `Some`) without changing `settings.selected_model`.
+    pub fn transcribe_in_chunks_with_model(
+        &self,
+        audio: Vec<f32>,
+        control: &dyn ChunkControl,
+        model_id: Option<&str>,
+    ) -> Result<Option<Transcription>> {
         let started = Instant::now();
         let total = audio.len();
         if total == 0 {
@@ -50,7 +61,12 @@ impl TranscriptionManager {
         }
 
         self.touch_activity();
-        self.initiate_model_load(false);
+        match model_id {
+            Some(id) => self.ensure_model_loaded(id)?,
+            None => {
+                self.initiate_model_load(false);
+            }
+        }
         // Read once: the model can't change until the job ends.
         let BatchContext {
             settings,
@@ -82,6 +98,11 @@ impl TranscriptionManager {
                 let transcript = loop {
                     if !control.proceed() {
                         return Ok(None);
+                    }
+                    // If a dictation ran while we yielded, restore this job's
+                    // model before decoding the next chunk.
+                    if self.get_current_model().as_deref() != Some(active_model.as_str()) {
+                        self.ensure_model_loaded(&active_model)?;
                     }
                     attempts += 1;
                     // A fresh mark per chunk: a dictation's cancel stops only

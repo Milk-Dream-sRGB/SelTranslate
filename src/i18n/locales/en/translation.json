@@ -49,7 +49,8 @@
     },
     "target": {
       "title": "Target language",
-      "description": "Language to translate into. Auto: Russian goes to English, everything else goes to Russian. The language of the text is detected automatically; you can change both languages in the popup."
+      "description": "Language to translate into. Auto: Russian goes to English, everything else goes to Russian. The language of the text is detected automatically; you can change both languages in the popup.",
+      "auto": "Auto"
     },
     "output": {
       "title": "Output mode",
@@ -147,7 +148,10 @@
       "quality": "Quality",
       "auto": "Auto (short text — Fast, long — Quality)",
       "selectionTitle": "Model for the hotkey",
-      "selectionDescription": "Fast is the small model: instant on short texts and light on video memory. Quality is the large one: slower, more careful. Auto picks Fast for a short text (up to 400 characters and 3 sentences) and Quality for a longer one. Used by the hotkey and double Ctrl; after a Fast result the popup has a Better translation button to redo it with Quality."
+      "selectionDescription": "Fast is the small model: instant on short texts and light on video memory. Quality is the large one: slower, more careful. Auto picks Fast for short texts up to the character limit and Quality for longer ones. Used by the hotkey and double Ctrl; after a Fast result the popup has a Better translation button to redo it with Quality.",
+      "autoThresholdTitle": "Fast model limit in Auto",
+      "autoThresholdDescription": "In Auto mode, selections up to this many characters use the Fast model; longer selections switch to Quality (unless Quality is already loaded in memory).",
+      "autoThresholdUnit": "characters"
     },
     "fastModelPath": {
       "title": "Fast model file (.gguf)",
@@ -1332,7 +1336,9 @@
     "translateSwitchedToVulkanTitle": "Translation Switched to Vulkan",
     "translateSwitchedToVulkan": "CUDA didn't start on this computer, most likely because the NVIDIA driver is too old. Translation now uses the Vulkan engine and works as before. After a driver update you can switch back to CUDA in Translation settings.",
     "translateOnCpuTitle": "Translation Runs on the Processor",
-    "translateOnCpu": "The video card engine didn't start, so translation uses the processor until SelTranslate restarts. It works, just slower. Updating the video card driver usually fixes this."
+    "translateOnCpu": "The video card engine didn't start, so translation uses the processor until SelTranslate restarts. It works, just slower. Updating the video card driver usually fixes this.",
+    "transcribeSwitchedToVulkanTitle": "Transcription Switched to Vulkan",
+    "transcribeSwitchedToVulkan": "CUDA didn't start for transcription, most likely because the NVIDIA driver is too old. Transcription now uses the built-in Vulkan engine. After a driver update you can re-enable CUDA in Advanced settings."
   },
   "notices": {
     "errorOne": "{{n}} error",
@@ -1406,5 +1412,91 @@
     "noSpeech": "No speech was found in this recording.",
     "noAudio": "The recording of this entry was deleted, so there is nothing to listen to.",
     "downloadFailed": "The speaker model could not be downloaded. Check the connection and try again: the download resumes where it stopped."
+  },
+  "transcribeCuda": {
+    "title": "CUDA Acceleration",
+    "description": "Optional native NVIDIA CUDA 13 backend (RTX 20–50 series, including sm_120) for faster speech transcription. Built-in Vulkan remains available as a fallback.",
+    "gpuFound": "{{name}} ({{vram}})",
+    "gpuNotFound": "NVIDIA GPU not detected",
+    "versionInfo": "transcribe-cpp {{version}} · CUDA 13.4",
+    "status": {
+      "active": "CUDA active",
+      "disabled": "CUDA disabled",
+      "vulkan": "Vulkan (built-in)",
+      "fallback": "Fell back to Vulkan"
+    },
+    "fallbackNotice": "CUDA failed to start in this session, so transcription automatically fell back to Vulkan. Update your NVIDIA driver and toggle CUDA off and on to retry.",
+    "ready": "CUDA backend installed and verified: {{devices}}.",
+    "notPublished": "The CUDA backend archive for this transcribe-cpp version is not published yet.",
+    "downloadInfo": "Download size: {{size}}.",
+    "reusesTranslateRuntime": "Reuses CUDA 13 runtime libraries already installed for Translation (only ggml-cuda.dll is downloaded).",
+    "includesRuntime": "Includes ggml-cuda.dll and NVIDIA CUDA 13.4 runtime libraries (requires NVIDIA driver 580+).",
+    "lowSpace": "Not enough free disk space: need {{needed}}, only {{free}} available.",
+    "paused": "Download paused ({{size}} downloaded so far).",
+    "install": "Install CUDA",
+    "resume": "Resume",
+    "discard": "Discard",
+    "cancel": "Cancel",
+    "retry": "Retry",
+    "dismiss": "Dismiss",
+    "delete": "Delete CUDA",
+    "installedSize": "Installed on disk: {{size}}",
+    "progressRatio": "{{done}} / {{total}}",
+    "progressSpeed": "{{speed}}/s",
+    "progressEta": "~{{eta}} left",
+    "minutesShort": "min",
+    "hoursShort": "h",
+    "enable": {
+      "title": "Use CUDA for transcription",
+      "description": "Prefer the downloaded NVIDIA CUDA backend over built-in Vulkan for dictation, file transcription, and CLI runs."
+    },
+    "phase": {
+      "downloading": "Downloading CUDA backend...",
+      "verifying": "Verifying SHA-256 checksum...",
+      "extracting": "Extracting CUDA files...",
+      "checking_engine": "Testing CUDA on your GPU...",
+      "retrying": "Connection interrupted — retrying ({{attempt}}) in {{seconds}} s..."
+    },
+    "errors": {
+      "network": "The download was interrupted by a network error. You can resume where it stopped.",
+      "diskFull": "Not enough free disk space to install the CUDA backend.",
+      "hash": "The downloaded archive failed integrity verification. Please try again.",
+      "sourceGone": "The CUDA package could not be found at the download source.",
+      "host": "Blocked an unexpected redirect host while downloading.",
+      "cudaFailed": "CUDA did not start on this computer. Most likely the NVIDIA driver is too old for CUDA 13; built-in Vulkan stays active.",
+      "tar": "Failed to extract the downloaded CUDA archive.",
+      "other": "Could not install the CUDA backend."
+    },
+    "deleteDialog": {
+      "title": "Delete transcription CUDA backend?",
+      "body": "This removes the downloaded CUDA files for speech transcription and switches back to built-in Vulkan. The Translation CUDA engine is not affected.",
+      "confirm": "Delete"
+    }
+  },
+  "fileTranscription": {
+    "saveError": "Could not save file transcription settings.",
+    "bar": {
+      "modelLabel": "File model",
+      "selectModel": "Select model",
+      "dictationModel": "Dictation model",
+      "autoByLanguage": "Auto (by language)",
+      "defaultOption": "Default ({{model}})",
+      "autoSelectByLanguage": "Auto-select by language",
+      "noOverridesHint": "No language overrides configured yet. Add them in Settings → Advanced → File Transcription."
+    },
+    "settings": {
+      "title": "File Transcription",
+      "defaultModelTitle": "Default file model",
+      "defaultModelDescription": "Speech model used for audio and video files without changing your dictation model.",
+      "followDictation": "Same as dictation model",
+      "missingModel": "{{id}} (not downloaded)",
+      "overridesTitle": "Per-language overrides",
+      "overridesDescription": "Use a specific downloaded model for a given recording language (for example, Russian → GigaAM v4). Applies when a recording language is set or when Auto-select by language is enabled in History.",
+      "removeOverride": "Remove language override",
+      "noDownloadedModels": "Download at least one speech model in Models to configure overrides.",
+      "selectLanguage": "Select language...",
+      "selectModel": "Select model...",
+      "addOverride": "Add"
+    }
   }
 }

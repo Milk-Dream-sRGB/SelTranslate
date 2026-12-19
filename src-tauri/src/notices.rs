@@ -58,6 +58,8 @@ pub enum NoticeCode {
     /// SelTranslate: the video card engine did not start, translation runs
     /// on the processor until the app restarts.
     TranslateOnCpu,
+    /// SelTranslate: CUDA did not start for transcription, fell back to Vulkan.
+    TranscribeSwitchedToVulkan,
 }
 
 impl NoticeCode {
@@ -76,7 +78,8 @@ impl NoticeCode {
             Self::PostProcessFailed
             | Self::FilePostProcessFailed
             | Self::TranslateSwitchedToVulkan
-            | Self::TranslateOnCpu => NoticeLevel::Warning,
+            | Self::TranslateOnCpu
+            | Self::TranscribeSwitchedToVulkan => NoticeLevel::Warning,
         }
     }
 
@@ -97,6 +100,7 @@ impl NoticeCode {
             Self::FilePostProcessFailed => &strings.file_post_process_failed_title,
             Self::TranslateSwitchedToVulkan => &strings.translate_switched_to_vulkan_title,
             Self::TranslateOnCpu => &strings.translate_on_cpu_title,
+            Self::TranscribeSwitchedToVulkan => &strings.transcribe_switched_to_vulkan_title,
         }
     }
 }
@@ -276,6 +280,14 @@ mod tests {
     #[test]
     fn no_model_selected_is_an_error() {
         assert_eq!(NoticeCode::NoModelSelected.level(), NoticeLevel::Error);
+    }
+
+    #[test]
+    fn transcribe_switched_to_vulkan_is_a_warning() {
+        assert_eq!(
+            NoticeCode::TranscribeSwitchedToVulkan.level(),
+            NoticeLevel::Warning
+        );
     }
 
     #[test]

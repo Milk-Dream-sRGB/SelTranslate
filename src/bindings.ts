@@ -1273,6 +1273,62 @@ async translateSetupDeleteModels() : Promise<Result<null, string>> {
 async translateOpenSettings() : Promise<void> {
     await TAURI_INVOKE("translate_open_settings");
 },
+async transcribeCudaPlan() : Promise<Result<TranscribeCudaPlan, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("transcribe_cuda_plan") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async transcribeCudaInstall() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("transcribe_cuda_install") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async transcribeCudaCancel() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("transcribe_cuda_cancel") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async transcribeCudaDiscard() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("transcribe_cuda_discard") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async transcribeCudaSetEnabled(enabled: boolean) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("transcribe_cuda_set_enabled", { enabled }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async transcribeCudaUninstall() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("transcribe_cuda_uninstall") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async transcribeCudaDismissError() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("transcribe_cuda_dismiss_error") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getHistoryEntries(cursor: number | null, limit: number | null) : Promise<Result<PaginatedHistory, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_history_entries", { cursor, limit }) };
@@ -1327,6 +1383,29 @@ async cancelHistoryEntryTranscription(id: number) : Promise<void> {
 async transcribeFile(path: string) : Promise<Result<HistoryEntry, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("transcribe_file", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getFileTranscriptionSettings() : Promise<FileTranscriptionSettings> {
+    return await TAURI_INVOKE("get_file_transcription_settings");
+},
+async setFileTranscriptionSettings(settings: FileTranscriptionSettings) : Promise<Result<FileTranscriptionSettings, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_file_transcription_settings", { settings }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Adds an audio or video file to History and queues its transcription with an
+ * optional explicit model ID.
+ */
+async transcribeFileWithModel(path: string, modelId: string | null) : Promise<Result<HistoryEntry, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("transcribe_file_with_model", { path, modelId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1473,7 +1552,12 @@ chinese_script?: ChineseScript; transcribe_accelerator?: TranscribeAcceleratorSe
  * `device_id` when available (or its name for backends such as Metal),
  * never from the process-local device registry index.
  */
-transcribe_gpu_device?: string | null; extra_recording_buffer_ms?: number; vad_enabled?: boolean; 
+transcribe_gpu_device?: string | null; 
+/**
+ * SelTranslate: use the downloaded native CUDA backend for transcription
+ * when installed on Windows x64.
+ */
+transcribe_cuda_enabled?: boolean; extra_recording_buffer_ms?: number; vad_enabled?: boolean; 
 /**
  * Experimental detector implementation. Silero remains the stable default.
  */
@@ -1615,6 +1699,7 @@ export type KeyboardDiagnosticReport = { secure_input_enabled: boolean; culprit_
  * Counts only — key identity is deliberately never captured.
  */
 key_down: number; key_up: number; flags_changed: number; mouse: number; duration_ms: number }
+export type FileTranscriptionSettings = { default_model: string; language_overrides: Partial<{ [key in string]: string }>; last_selected_model: string; auto_select_by_language: boolean }
 export type KeyboardImplementation = "tauri" | "handy_keys" | 
 /**
  * No built-in global shortcuts; trigger Handy via CLI flags or signals
@@ -1739,7 +1824,11 @@ export type NoticeCode = "TranscriptionFailed" | "PasteFailed" | "PasteBlockedEl
  * SelTranslate: the video card engine did not start, translation runs
  * on the processor until the app restarts.
  */
-"TranslateOnCpu"
+"TranslateOnCpu" | 
+/**
+ * SelTranslate: CUDA did not start for transcription, fell back to Vulkan.
+ */
+"TranscribeSwitchedToVulkan"
 export type NoticeLevel = 
 /**
  * Nothing came out, or Handy can't do its job.
@@ -1884,6 +1973,11 @@ fast_model_path: string;
  */
 selection_slot: SelectionSlot; 
 /**
+ * Maximum selection length (in characters) that Auto sends to Fast before
+ * switching to Quality.
+ */
+auto_max_chars: number; 
+/**
  * Slot of the file translation.
  */
 file_slot: Slot; gpu_layers: number; ctx_size: number; idle_unload_minutes: number; output_mode: OutputMode; 
@@ -1925,6 +2019,12 @@ export type SetupProgress = { item: string; phase: Phase; item_done: number; ite
  */
 attempt: number }
 export type SetupStateView = { state: "idle" } | { state: "running"; progress: SetupProgress } | { state: "error"; item: string; kind: ErrorKind; message: string }
+export type TranscribeCudaDone = { cuda_devices: string[] }
+export type TranscribeCudaErrorEvent = { item: string; kind: ErrorKind; message: string }
+export type TranscribeCudaPhase = "downloading" | "verifying" | "extracting" | "checking_engine" | "retrying"
+export type TranscribeCudaPlan = { supported: boolean; package_configured: boolean; nvidia: boolean; gpu_name: string | null; gpu_vram_mib: number | null; installed: boolean; enabled: boolean; cuda_fallback_active: boolean; reuses_translate_cudart: boolean; download_total_bytes: number; required_space_bytes: number; free_space_bytes: number | null; partial_bytes: number; installed_bytes: number; transcribe_version: string; state: TranscribeCudaStateView }
+export type TranscribeCudaProgress = { item: string; phase: TranscribeCudaPhase; item_done: number; item_total: number; overall_done: number; overall_total: number; bytes_per_sec: number; eta_secs: number | null; retry_in_secs: number | null; attempt: number }
+export type TranscribeCudaStateView = { state: "idle" } | { state: "running"; progress: TranscribeCudaProgress } | { state: "error"; item: string; kind: ErrorKind; message: string }
 /**
  * How the transcribe shortcut's key events drive a recording.
  */

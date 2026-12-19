@@ -454,6 +454,17 @@ export const TranslateSettings: React.FC = () => {
             }
           />
         </SettingContainer>
+        {settings.selection_slot === "auto" && (
+          <NumberField
+            title={t("translateSettings.slot.autoThresholdTitle")}
+            description={t("translateSettings.slot.autoThresholdDescription")}
+            value={settings.auto_max_chars ?? 400}
+            min={1}
+            max={20000}
+            suffix={t("translateSettings.slot.autoThresholdUnit")}
+            onCommit={(value) => save({ auto_max_chars: value })}
+          />
+        )}
       </SettingsGroup>
 
       <TranslateFile

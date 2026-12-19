@@ -1,6 +1,6 @@
 [package]
 name = "handy"
-version = "0.1.1"
+version = "0.2.0"
 description = "Handy"
 authors = ["cjpais"]
 edition = "2021"
@@ -86,7 +86,7 @@ libc = "0.2"
 transcribe-cpp = { version = "0.6.0", default-features = false, features = [
   "serde",
 ] }
-handy-keys = "0.3.5"
+handy-keys = "0.3.6"
 ferrous-opencc = "0.2.3"
 clap = { version = "4", features = ["derive"] }
 specta = "=2.0.0-rc.22"
@@ -211,7 +211,7 @@ transcribe-cpp = { version = "0.6.0", default-features = false, features = [
 # that, but Nix's importCargoLock vendors both to the same `tao-macros-0.1.3`
 # dir and fails with a symlink collision. Unifying the source removes the dup.
 [patch.crates-io]
-# handy-keys 0.3.5 with the Windows hook fix for keys stuck down (Space after
+# handy-keys 0.3.6 with the Windows hook fix for keys stuck down (Space after
 # Space↓ Ctrl↓ Space↑ with Ctrl+Space bound). Drop once upstream ships it; see
 # vendor/handy-keys/SELTRANSLATE.md.
 handy-keys = { path = "vendor/handy-keys" }
