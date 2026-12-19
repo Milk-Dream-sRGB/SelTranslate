@@ -156,6 +156,10 @@ fn needs_leading_newline(path: &Path) -> bool {
 /// Compute lowercase SHA-256 hex (64 chars) and its 12-char prefix.
 pub fn compute_sha256(bytes: &[u8]) -> (String, String) {
     let digest = Sha256::digest(bytes);
+    format_sha256_digest(&digest)
+}
+
+fn format_sha256_digest(digest: &[u8]) -> (String, String) {
     let mut full = String::with_capacity(64);
     for b in digest {
         use std::fmt::Write as _;
@@ -163,6 +167,40 @@ pub fn compute_sha256(bytes: &[u8]) -> (String, String) {
     }
     let prefix = full[..12].to_string();
     (full, prefix)
+}
+
+/// Stream-hash a file without retaining its bytes in memory.
+fn hash_file_streaming(path: &Path) -> io::Result<(u64, String, String)> {
+    let mut file = fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    let mut total_bytes: u64 = 0;
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        total_bytes = total_bytes.saturating_add(n as u64);
+    }
+    let digest = hasher.finalize();
+    let (full, prefix) = format_sha256_digest(&digest);
+    Ok((total_bytes, full, prefix))
+}
+
+/// Compute total `llama-server` `-c` context size scaled for parallel `--slots`.
+fn compute_vision_ctx_size(slots: u32, max_tokens: u32, image_max_tokens: Option<u32>) -> u32 {
+    let image_budget = image_max_tokens.unwrap_or(2048);
+    let min_per_slot = max_tokens
+        .saturating_add(image_budget)
+        .saturating_add(1024)
+        .max(4096);
+    let total = if slots <= 1 {
+        min_per_slot.max(DEFAULT_VISION_CTX_SIZE)
+    } else {
+        min_per_slot.saturating_mul(slots)
+    };
+    total.min(32768)
 }
 
 /// Auto-discover a matching `mmproj*.gguf` in the same directory as `model_path`.
@@ -563,16 +601,15 @@ pub fn run(app: &AppHandle, args: &CliArgs) -> i32 {
         ResumeIndex::default()
     };
 
-    // Prepare each input: read bytes, compute SHA-256, check `--resume`.
+    // Prepare each input: stream-hash for SHA-256 without holding image bytes in RAM, check `--resume`.
     let total = inputs.len();
     let mut skipped: usize = 0;
-    let mut pending: Vec<(usize, PathBuf, Result<(Vec<u8>, String, String), CliError>)> =
+    let mut pending: Vec<(usize, PathBuf, Result<(u64, String, String), CliError>)> =
         Vec::with_capacity(total);
 
     for (idx, path) in inputs.into_iter().enumerate() {
-        match fs::read(&path) {
-            Ok(bytes) => {
-                let (sha256, sha256_prefix) = compute_sha256(&bytes);
+        match hash_file_streaming(&path) {
+            Ok((byte_len, sha256, sha256_prefix)) => {
                 if args.resume && resume_index.contains(Some(&sha256), &path) {
                     skipped += 1;
                     eprintln!(
@@ -584,7 +621,7 @@ pub fn run(app: &AppHandle, args: &CliArgs) -> i32 {
                     );
                     continue;
                 }
-                pending.push((idx, path, Ok((bytes, sha256, sha256_prefix))));
+                pending.push((idx, path, Ok((byte_len, sha256, sha256_prefix))));
             }
             Err(e) => {
                 if args.resume && resume_index.contains(None, &path) {
@@ -694,12 +731,13 @@ pub fn run(app: &AppHandle, args: &CliArgs) -> i32 {
         .slots
         .filter(|&n| n > 0)
         .unwrap_or(vision_settings.parallel_slots.max(1));
+    let ctx_size = compute_vision_ctx_size(slots, max_tokens, image_max_tokens);
     let log_dir = crate::portable::app_log_dir(app).unwrap_or_else(|_| std::env::temp_dir());
     let server_config = ServerConfig {
         exe_path,
         model_path: model_path.clone(),
         gpu_layers: GPU_LAYERS_AUTO,
-        ctx_size: DEFAULT_VISION_CTX_SIZE,
+        ctx_size,
         log_path: log_dir.join(VISION_LOG_FILE),
         chat_format: chat_format_for(&model_path),
         cpu_only: false,
@@ -716,10 +754,11 @@ pub fn run(app: &AppHandle, args: &CliArgs) -> i32 {
     let server = app.state::<Arc<LlamaServer>>();
     let load_start = Instant::now();
     eprintln!(
-        "loading vision model={} mmproj={} slots={} quant_kv_cache={} no_mmproj_offload={}",
+        "loading vision model={} mmproj={} slots={} ctx={} quant_kv_cache={} no_mmproj_offload={}",
         model_name,
         mmproj_name.as_deref().unwrap_or("none"),
         slots,
+        ctx_size,
         quant_kv_cache,
         no_mmproj_offload,
     );
@@ -777,7 +816,7 @@ pub fn run(app: &AppHandle, args: &CliArgs) -> i32 {
             async move {
                 let start = Instant::now();
                 let file_str = path.to_string_lossy().into_owned();
-                let (bytes, sha256, sha256_prefix) = match prep {
+                let (byte_len, sha256, sha256_prefix) = match prep {
                     Ok(data) => data,
                     Err(err) => {
                         return (
@@ -796,6 +835,35 @@ pub fn run(app: &AppHandle, args: &CliArgs) -> i32 {
                                 text: None,
                                 parsed: None,
                                 error: Some(err),
+                            },
+                        );
+                    }
+                };
+                let bytes = match fs::read(&path) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        return (
+                            idx,
+                            ImageDescriptionOutput {
+                                ok: false,
+                                file: file_str,
+                                sha256: Some(sha256),
+                                sha256_prefix: Some(sha256_prefix),
+                                bytes: Some(byte_len),
+                                model: Some(model_name),
+                                mmproj: mmproj_name,
+                                elapsed_ms: start.elapsed().as_millis() as u64,
+                                prompt_tokens: None,
+                                completion_tokens: None,
+                                text: None,
+                                parsed: None,
+                                error: Some(CliError {
+                                    code: "image_read_failed".into(),
+                                    message: format!("Failed to read '{}': {e}", path.display()),
+                                    suggestion: Some(
+                                        "Check that the image file exists and is readable.".into(),
+                                    ),
+                                }),
                             },
                         );
                     }
@@ -1081,5 +1149,27 @@ mod tests {
         assert!(!needs_leading_newline(&with_nl));
         assert!(needs_leading_newline(&without_nl));
         assert!(!needs_leading_newline(&empty));
+    }
+
+    #[test]
+    fn hash_file_streaming_matches_in_memory_sha256() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("sample.bin");
+        let payload = vec![0xABu8; 150_000];
+        fs::write(&file, &payload).unwrap();
+        let (len, full, prefix) = hash_file_streaming(&file).unwrap();
+        let (exp_full, exp_prefix) = compute_sha256(&payload);
+        assert_eq!(len, payload.len() as u64);
+        assert_eq!(full, exp_full);
+        assert_eq!(prefix, exp_prefix);
+    }
+
+    #[test]
+    fn compute_vision_ctx_size_scales_with_slots_and_caps() {
+        assert_eq!(compute_vision_ctx_size(1, 1024, None), 8192);
+        assert_eq!(compute_vision_ctx_size(2, 1024, None), 8192);
+        assert_eq!(compute_vision_ctx_size(4, 1024, None), 16384);
+        assert_eq!(compute_vision_ctx_size(4, 2048, Some(2048)), 20480);
+        assert_eq!(compute_vision_ctx_size(8, 4096, None), 32768);
     }
 }
