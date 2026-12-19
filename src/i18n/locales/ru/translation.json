@@ -1500,5 +1500,46 @@
       "selectModel": "Выберите модель...",
       "addOverride": "Добавить"
     }
+  },
+  "visionSettings": {
+    "title": "Vision (CLI описания изображений)",
+    "description": "Локальная Vision-модель и параметры llama-server по умолчанию для --describe-image, если они не переопределены флагами командной строки.",
+    "ggufFilter": "Модель GGUF",
+    "browse": "Обзор...",
+    "clear": "Очистить",
+    "saveError": "Не удалось сохранить настройки Vision",
+    "modelPath": {
+      "title": "Vision-модель (GGUF)",
+      "description": "Мультимодальная модель GGUF (например, Qwen3.5-9B-Q8_0.gguf). При выборе модели автоматически подхватывается подходящий файл mmproj из той же папки.",
+      "placeholder": "Путь к Vision-модели .gguf"
+    },
+    "mmprojPath": {
+      "title": "Мультимодальный проектор (mmproj)",
+      "description": "Необязательный файл mmproj-*.gguf. Оставьте пустым для автоподхвата рядом с выбранной Vision-моделью.",
+      "placeholder": "Автоподхват рядом с моделью"
+    },
+    "noMmprojOffload": {
+      "title": "Держать проектор на CPU",
+      "description": "Передаёт --no-mmproj-offload в llama-server. Экономит VRAM для крупных моделей (например, 27B на 16 ГБ VRAM), но замедляет модели вроде 9B."
+    },
+    "quantKvCache": {
+      "title": "Квантование KV-кэша (Q8_0)",
+      "description": "Передаёт -ctk q8_0 -ctv q8_0 -fa on в llama-server для снижения расхода VRAM с Flash Attention."
+    },
+    "maxTokens": {
+      "title": "Максимум токенов ответа",
+      "description": "Ограничение длины ответа на изображение (-n). Рекомендуется 1024, чтобы длинный OCR-текст со скриншотов не обрезался."
+    },
+    "maxTokensDefault": "{{count}} (рекомендуется)",
+    "imageMaxTokens": {
+      "title": "Лимит токенов изображения",
+      "description": "Опциональный лимит --image-max-tokens для картинок высокого разрешения. По умолчанию используется разрешение модели."
+    },
+    "imageMaxTokensAuto": "По умолчанию модели",
+    "imageMaxTokensValue": "{{count}} токенов",
+    "parallelSlots": {
+      "title": "Параллельные слоты",
+      "description": "Количество одновременных слотов llama-server (-np) для пакетных запусков --describe-image."
+    }
   }
 }

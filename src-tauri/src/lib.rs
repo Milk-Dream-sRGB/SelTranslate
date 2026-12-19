@@ -8,6 +8,7 @@ mod catalog;
 mod chinese_script;
 pub mod cli;
 mod cli_transcribe;
+mod cli_vision;
 mod clipboard;
 mod commands;
 pub mod engine_supervisor;
@@ -39,6 +40,7 @@ mod translate;
 mod tray;
 mod tray_i18n;
 mod utils;
+mod vision;
 pub mod webkit_renderer;
 
 pub use cli::CliArgs;
@@ -458,7 +460,7 @@ where
             } else {
                 "unknown panic".to_string()
             };
-            eprintln!("error: headless transcription panicked: {message}");
+            eprintln!("error: headless CLI panicked: {message}");
             1
         }
     }
@@ -692,6 +694,9 @@ pub fn run(cli_args: CliArgs) {
             file_transcription::get_file_transcription_settings,
             file_transcription::set_file_transcription_settings,
             file_transcription::transcribe_file_with_model,
+            vision::get_vision_settings,
+            vision::set_vision_settings,
+            vision::vision_detect_mmproj,
             commands::history::update_history_limit,
             commands::history::update_recording_retention_period,
             helpers::clamshell::is_laptop,
@@ -862,6 +867,20 @@ pub fn run(cli_args: CliArgs) {
             // signal handlers, and autostart that initialize_core_logic sets up.
             if headless_mode {
                 let app_handle = app.handle().clone();
+                if cli_args.is_vision_headless() {
+                    let handle = app_handle.clone();
+                    let args = cli_args.clone();
+                    std::thread::spawn(move || {
+                        let code = run_headless_guarded(|| cli_vision::run(&handle, &args));
+                        translate::on_exit(&handle);
+                        use std::io::Write;
+                        let _ = std::io::stdout().flush();
+                        let _ = std::io::stderr().flush();
+                        std::process::exit(code);
+                    });
+                    return Ok(());
+                }
+
                 let model_manager = Arc::new(
                     ModelManager::new(&app_handle).expect("Failed to initialize model manager"),
                 );

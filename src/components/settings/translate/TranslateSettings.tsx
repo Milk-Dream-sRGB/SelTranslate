@@ -23,6 +23,7 @@ import { AccessibilityRow } from "./AccessibilityRow";
 import { ModelSlots } from "./ModelSlots";
 import { TranslateFile } from "./TranslateFile";
 import { TranslateSetup } from "./TranslateSetup";
+import { VisionSettings } from "../vision/VisionSettings";
 import { useTranslateSetupStore } from "./translateSetupStore";
 
 // Plain-language choices behind two technical numbers (G3.1). The stored
@@ -517,6 +518,8 @@ export const TranslateSettings: React.FC = () => {
           onCommit={(value) => save({ idle_unload_minutes: value })}
         />
       </SettingsGroup>
+
+      <VisionSettings />
 
       <SettingsGroup title={t("translateSettings.test.title")}>
         <div className="px-4 py-3 space-y-2">

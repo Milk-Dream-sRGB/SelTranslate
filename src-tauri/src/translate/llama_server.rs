@@ -37,6 +37,23 @@ pub struct ServerConfig {
     /// No video card at all (`--device none`): the fallback after the GPU
     /// engine crashed on start (see `fallback`).
     pub cpu_only: bool,
+    /// Optional multimodal projector GGUF (`--mmproj <path>`) for Vision models.
+    pub mmproj_path: Option<PathBuf>,
+    /// Keep the multimodal projector on CPU (`--no-mmproj-offload`) to save
+    /// VRAM for large Vision models. Ignored when `mmproj_path` is `None`.
+    pub no_mmproj_offload: bool,
+    /// Quantize KV cache to Q8_0 and force Flash Attention (`-ctk q8_0 -ctv q8_0 -fa on`).
+    pub quant_kv_cache: bool,
+    /// Optional `--image-max-tokens <N>` cap for Vision inputs.
+    pub image_max_tokens: Option<u32>,
+    /// Optional `--batch-size <N>` override (e.g. 2048 for Vision).
+    pub batch_size: Option<u32>,
+    /// Optional `--ubatch-size <N>` override (e.g. 2048 for Vision).
+    pub ubatch_size: Option<u32>,
+    /// Parallel request slots (`-np <N>`). Defaults to 1 when `None` or `Some(0)`.
+    pub parallel_slots: Option<u32>,
+    /// Default max output tokens (`-n <N>`). Defaults to 1024 when `None` or `Some(0)`.
+    pub max_tokens: Option<u32>,
 }
 
 /// How the model's chat is formatted (I). TranslateGemma needs the plain
@@ -84,6 +101,10 @@ pub fn build_args(config: &ServerConfig, port: u16, api_key: &str) -> Vec<String
         ChatFormat::TranslateGemma => &["--no-jinja", "--chat-template", "gemma"],
         ChatFormat::Chat => &["--jinja", "--reasoning", "off"],
     };
+    let parallel_slots = config.parallel_slots.filter(|&n| n > 0).unwrap_or(1);
+    let max_tokens = config.max_tokens.filter(|&n| n > 0).unwrap_or(1024);
+    let fa_mode = if config.quant_kv_cache { "on" } else { "auto" };
+
     let mut args: Vec<String> = vec![
         "-m".into(),
         config.model_path.to_string_lossy().into_owned(),
@@ -103,19 +124,51 @@ pub fn build_args(config: &ServerConfig, port: u16, api_key: &str) -> Vec<String
             "-c",
             &config.ctx_size.to_string(),
             "-np",
-            "1",
+            &parallel_slots.to_string(),
             "-fa",
-            "auto",
+            fa_mode,
             "--no-webui",
         ]
         .map(String::from),
     );
+    if config.quant_kv_cache {
+        args.extend(["-ctk", "q8_0", "-ctv", "q8_0"].map(String::from));
+    }
+    if let Some(ref mmproj) = config.mmproj_path {
+        args.push("--mmproj".into());
+        args.push(mmproj.to_string_lossy().into_owned());
+        if config.no_mmproj_offload {
+            args.push("--no-mmproj-offload".into());
+        }
+    }
+    if let Some(image_max_tokens) = config.image_max_tokens.filter(|&n| n > 0) {
+        args.push("--image-max-tokens".into());
+        args.push(image_max_tokens.to_string());
+    }
+    if let Some(batch_size) = config.batch_size.filter(|&n| n > 0) {
+        args.push("--batch-size".into());
+        args.push(batch_size.to_string());
+    }
+    if let Some(ubatch_size) = config.ubatch_size.filter(|&n| n > 0) {
+        args.push("--ubatch-size".into());
+        args.push(ubatch_size.to_string());
+    }
     if config.cpu_only {
         // Not even device init: a broken CUDA or Vulkan crashes right there.
         args.extend(["--device", "none"].map(String::from));
     }
     args.extend(template.iter().map(|a| a.to_string()));
-    args.extend(["--temp", "0", "-n", "1024", "--api-key", api_key].map(String::from));
+    args.extend(
+        [
+            "--temp",
+            "0",
+            "-n",
+            &max_tokens.to_string(),
+            "--api-key",
+            api_key,
+        ]
+        .map(String::from),
+    );
     args
 }
 
@@ -886,6 +939,14 @@ mod tests {
             // The B1 tests use any file name; the B1 command line is TranslateGemma's.
             chat_format: ChatFormat::TranslateGemma,
             cpu_only: false,
+            mmproj_path: None,
+            no_mmproj_offload: false,
+            quant_kv_cache: false,
+            image_max_tokens: None,
+            batch_size: None,
+            ubatch_size: None,
+            parallel_slots: None,
+            max_tokens: None,
         }
     }
 
@@ -998,6 +1059,57 @@ mod tests {
         let after = |flag: &str| &args[args.iter().position(|a| a == flag).unwrap() + 1];
         assert_eq!(after("-ngl"), "0");
         assert_eq!(after("--device"), "none");
+    }
+
+    #[test]
+    fn vision_args_include_mmproj_kv_cache_and_batches() {
+        let cfg = ServerConfig {
+            chat_format: ChatFormat::Chat,
+            mmproj_path: Some(PathBuf::from(r"E:\models\vision\mmproj-Qwen3.5-9B-F16.gguf")),
+            no_mmproj_offload: false,
+            quant_kv_cache: true,
+            image_max_tokens: Some(1024),
+            batch_size: Some(2048),
+            ubatch_size: Some(2048),
+            parallel_slots: Some(2),
+            max_tokens: Some(2048),
+            ..config(
+                r"C:\llama\llama-server.exe",
+                r"E:\models\vision\Qwen3.5-9B-Q8_0.gguf",
+                "x.log".into(),
+            )
+        };
+        let args = build_args(&cfg, 8123, "k3y");
+        let after = |flag: &str| &args[args.iter().position(|a| a == flag).unwrap() + 1];
+        assert_eq!(after("-np"), "2");
+        assert_eq!(after("-fa"), "on");
+        assert_eq!(after("-ctk"), "q8_0");
+        assert_eq!(after("-ctv"), "q8_0");
+        assert_eq!(
+            after("--mmproj"),
+            r"E:\models\vision\mmproj-Qwen3.5-9B-F16.gguf"
+        );
+        assert!(!args.contains(&"--no-mmproj-offload".to_string()));
+        assert_eq!(after("--image-max-tokens"), "1024");
+        assert_eq!(after("--batch-size"), "2048");
+        assert_eq!(after("--ubatch-size"), "2048");
+        assert_eq!(after("-n"), "2048");
+    }
+
+    #[test]
+    fn vision_no_mmproj_offload_flag_requires_mmproj() {
+        let without_mmproj = ServerConfig {
+            no_mmproj_offload: true,
+            ..config(r"C:\llama\llama-server.exe", r"C:\m.gguf", "x.log".into())
+        };
+        assert!(!build_args(&without_mmproj, 1, "k").contains(&"--no-mmproj-offload".to_string()));
+
+        let with_mmproj = ServerConfig {
+            mmproj_path: Some(PathBuf::from(r"C:\mmproj.gguf")),
+            no_mmproj_offload: true,
+            ..without_mmproj
+        };
+        assert!(build_args(&with_mmproj, 1, "k").contains(&"--no-mmproj-offload".to_string()));
     }
 
     #[test]
