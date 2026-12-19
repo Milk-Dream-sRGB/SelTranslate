@@ -460,7 +460,7 @@ where
             } else {
                 "unknown panic".to_string()
             };
-            eprintln!("error: headless transcription panicked: {message}");
+            eprintln!("error: headless CLI panicked: {message}");
             1
         }
     }

@@ -30,6 +30,9 @@ pub fn vision_detect_mmproj(model_path: String) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
-    crate::cli_vision::find_mmproj_for_model(Path::new(trimmed))
-        .map(|p| p.to_string_lossy().into_owned())
+    let path = Path::new(trimmed);
+    if !path.is_file() {
+        return None;
+    }
+    crate::cli_vision::find_mmproj_for_model(path).map(|p| p.to_string_lossy().into_owned())
 }

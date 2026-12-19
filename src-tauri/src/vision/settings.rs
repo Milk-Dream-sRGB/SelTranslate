@@ -130,6 +130,9 @@ pub fn save(app: &AppHandle, settings: &VisionSettings) -> Result<VisionSettings
         .map_err(|e| format!("Failed to open the settings store: {e}"))?;
     let value = serde_json::to_value(&sanitized).map_err(|e| e.to_string())?;
     store.set(STORE_KEY, value);
+    store
+        .save()
+        .map_err(|e| format!("Failed to persist vision settings: {e}"))?;
     Ok(sanitized)
 }
 

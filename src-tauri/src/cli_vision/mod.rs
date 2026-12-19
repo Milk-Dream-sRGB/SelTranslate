@@ -117,10 +117,40 @@ impl ResumeIndex {
 fn normalize_path_key(path: &Path) -> String {
     let s = path.to_string_lossy().replace('\\', "/");
     if cfg!(windows) {
-        s.to_ascii_lowercase()
+        s.to_lowercase()
     } else {
         s
     }
+}
+
+/// Resolve a potentially relative path against the current working directory
+/// without calling `fs::canonicalize` (which adds a `\\?\` prefix on Windows).
+fn absolutize_path(path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    }
+}
+
+fn needs_leading_newline(path: &Path) -> bool {
+    let Ok(mut file) = fs::File::open(path) else {
+        return false;
+    };
+    let Ok(meta) = file.metadata() else {
+        return false;
+    };
+    if meta.len() == 0 {
+        return false;
+    }
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    if file.seek(SeekFrom::End(-1)).is_err() {
+        return false;
+    }
+    let mut last = [0u8; 1];
+    matches!(file.read_exact(&mut last), Ok(()) if last[0] != b'\n')
 }
 
 /// Compute lowercase SHA-256 hex (64 chars) and its 12-char prefix.
@@ -137,7 +167,13 @@ pub fn compute_sha256(bytes: &[u8]) -> (String, String) {
 
 /// Auto-discover a matching `mmproj*.gguf` in the same directory as `model_path`.
 pub fn find_mmproj_for_model(model_path: &Path) -> Option<PathBuf> {
-    let dir = model_path.parent()?;
+    let dir = model_path.parent().map(|d| {
+        if d.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            d
+        }
+    })?;
     let entries = fs::read_dir(dir).ok()?;
     let mut candidates: Vec<PathBuf> = entries
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -201,7 +237,7 @@ pub(crate) fn load_resume_index(path: &Path) -> Result<ResumeIndex, CliError> {
             Ok(l) => l,
             Err(_) => continue,
         };
-        let trimmed = line.trim();
+        let trimmed = line.trim().trim_start_matches('\u{feff}').trim();
         if trimmed.is_empty() {
             continue;
         }
@@ -209,7 +245,7 @@ pub(crate) fn load_resume_index(path: &Path) -> Result<ResumeIndex, CliError> {
             continue;
         };
         // Only skip items that succeeded previously.
-        if val.get("ok").and_then(|v| v.as_bool()) == Some(false) {
+        if val.get("ok").and_then(|v| v.as_bool()) != Some(true) {
             continue;
         }
         if let Some(hash) = val.get("sha256").and_then(|v| v.as_str()) {
@@ -302,6 +338,18 @@ pub fn run(app: &AppHandle, args: &CliArgs) -> i32 {
                 code: "conflicting_flags".into(),
                 message: "--prompt and --prompt-file cannot be used together.".into(),
                 suggestion: Some("Pass either --prompt or --prompt-file.".into()),
+            },
+        );
+        return EXIT_USAGE_OR_INPUT;
+    }
+
+    if args.resume && args.json {
+        emit_top_level_error(
+            args,
+            &CliError {
+                code: "conflicting_flags".into(),
+                message: "--json and --resume cannot be used together.".into(),
+                suggestion: Some("Use --jsonl --resume --out <FILE> for resumable runs.".into()),
             },
         );
         return EXIT_USAGE_OR_INPUT;
@@ -436,7 +484,7 @@ pub fn run(app: &AppHandle, args: &CliArgs) -> i32 {
     });
 
     let model_path = match resolved_model_arg {
-        Some(p) if p.is_file() => p,
+        Some(p) if p.is_file() => absolutize_path(&p),
         Some(p) => {
             emit_top_level_error(
                 args,
@@ -468,7 +516,7 @@ pub fn run(app: &AppHandle, args: &CliArgs) -> i32 {
     };
 
     let mmproj_path = match &args.mmproj {
-        Some(p) if p.is_file() => Some(p.clone()),
+        Some(p) if p.is_file() => Some(absolutize_path(p)),
         Some(p) => {
             emit_top_level_error(
                 args,
@@ -485,14 +533,14 @@ pub fn run(app: &AppHandle, args: &CliArgs) -> i32 {
             let from_settings = if !saved_mmproj.is_empty() && args.vision_model.is_none() {
                 let p = PathBuf::from(saved_mmproj);
                 if p.is_file() {
-                    Some(p)
+                    Some(absolutize_path(&p))
                 } else {
                     None
                 }
             } else {
                 None
             };
-            let found = from_settings.or_else(|| find_mmproj_for_model(&model_path));
+            let found = from_settings.or_else(|| find_mmproj_for_model(&model_path).map(|p| absolutize_path(&p)));
             if found.is_none() {
                 eprintln!(
                     "warning [mmproj_not_found]: no mmproj*.gguf found next to '{}'; continuing without --mmproj",
@@ -574,6 +622,7 @@ pub fn run(app: &AppHandle, args: &CliArgs) -> i32 {
                     let _ = fs::create_dir_all(parent);
                 }
             }
+            let prepend_newline = args.resume && needs_leading_newline(out_path);
             match OpenOptions::new()
                 .create(true)
                 .write(true)
@@ -581,7 +630,12 @@ pub fn run(app: &AppHandle, args: &CliArgs) -> i32 {
                 .truncate(!args.resume)
                 .open(out_path)
             {
-                Ok(f) => Some(f),
+                Ok(mut f) => {
+                    if prepend_newline {
+                        let _ = writeln!(f);
+                    }
+                    Some(f)
+                }
                 Err(e) => {
                     emit_top_level_error(
                         args,
@@ -607,7 +661,7 @@ pub fn run(app: &AppHandle, args: &CliArgs) -> i32 {
     // If every file was skipped via `--resume`, exit cleanly without starting llama-server.
     if pending.is_empty() {
         eprintln!("All {total} image(s) already present in output (--resume); nothing to do.");
-        if args.json {
+        if args.json && !stream_jsonl {
             let batch = VisionBatchOutput {
                 ok: true,
                 results: Vec::new(),
@@ -705,7 +759,7 @@ pub fn run(app: &AppHandle, args: &CliArgs) -> i32 {
     };
     let base_url = base_url_for_port(port);
 
-    let mut results: Vec<ImageDescriptionOutput> = Vec::with_capacity(pending.len());
+    let mut results: Vec<(usize, ImageDescriptionOutput)> = Vec::with_capacity(pending.len());
     let mut succeeded: usize = 0;
     let mut failed: usize = 0;
     let mut total_inference_ms: u64 = 0;
@@ -870,7 +924,7 @@ pub fn run(app: &AppHandle, args: &CliArgs) -> i32 {
                     }
                 }
             } else {
-                results.push(item.clone());
+                results.push((idx, item.clone()));
             }
 
             if args.fail_fast && !item.ok {
@@ -882,9 +936,12 @@ pub fn run(app: &AppHandle, args: &CliArgs) -> i32 {
     server.stop();
 
     if !stream_jsonl {
+        results.sort_by_key(|(idx, _)| *idx);
+        let ordered_results: Vec<ImageDescriptionOutput> =
+            results.into_iter().map(|(_, item)| item).collect();
         let batch = VisionBatchOutput {
             ok: failed == 0,
-            results,
+            results: ordered_results,
             summary: VisionBatchSummary {
                 total,
                 succeeded,
@@ -998,8 +1055,9 @@ mod tests {
         fs::write(
             &out,
             concat!(
-                "{\"ok\":true,\"file\":\"a.jpg\",\"sha256\":\"ABCDEF0123456789\"}\n",
+                "\u{feff}{\"ok\":true,\"file\":\"a.jpg\",\"sha256\":\"ABCDEF0123456789\"}\n",
                 "{\"ok\":false,\"file\":\"b.jpg\",\"sha256\":\"1111111111111111\"}\n",
+                "{\"file\":\"c.jpg\",\"sha256\":\"2222222222222222\"}\n",
                 "not-json\n"
             ),
         )
@@ -1008,5 +1066,20 @@ mod tests {
         assert!(idx.contains(Some("abcdef0123456789"), Path::new("other.jpg")));
         assert!(idx.contains(None, Path::new("a.jpg")));
         assert!(!idx.contains(Some("1111111111111111"), Path::new("b.jpg")));
+        assert!(!idx.contains(Some("2222222222222222"), Path::new("c.jpg")));
+    }
+
+    #[test]
+    fn needs_leading_newline_detects_unterminated_jsonl() {
+        let dir = tempfile::tempdir().unwrap();
+        let with_nl = dir.path().join("with_nl.jsonl");
+        let without_nl = dir.path().join("without_nl.jsonl");
+        let empty = dir.path().join("empty.jsonl");
+        fs::write(&with_nl, "{\"ok\":true}\n").unwrap();
+        fs::write(&without_nl, "{\"ok\":true}").unwrap();
+        fs::write(&empty, "").unwrap();
+        assert!(!needs_leading_newline(&with_nl));
+        assert!(needs_leading_newline(&without_nl));
+        assert!(!needs_leading_newline(&empty));
     }
 }

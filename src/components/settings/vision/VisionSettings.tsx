@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { open } from "@tauri-apps/plugin-dialog";
 import { commands } from "@/bindings";
@@ -17,17 +17,18 @@ const SLOTS_PRESETS = [1, 2, 4];
 /** Settings group for local Vision GGUF models (`--describe-image` CLI). */
 export const VisionSettings: React.FC = () => {
   const { t } = useTranslation();
-  const { settings, load, update } = useVisionStore();
+  const { settings, loading, loadError, load, update } = useVisionStore();
   const current = settings ?? DEFAULT_VISION_SETTINGS;
 
   const [modelDraft, setModelDraft] = useState(current.model_path);
   const [mmprojDraft, setMmprojDraft] = useState(current.mmproj_path);
+  const modelCommitGenRef = useRef(0);
 
   useEffect(() => {
-    if (settings === null) {
+    if (settings === null && !loading && !loadError) {
       void load();
     }
-  }, [settings, load]);
+  }, [settings, loading, loadError, load]);
 
   useEffect(() => {
     setModelDraft(current.model_path);
@@ -43,6 +44,7 @@ export const VisionSettings: React.FC = () => {
       setModelDraft(current.model_path);
       return;
     }
+    const gen = ++modelCommitGenRef.current;
     let detectedMmproj: string | null = null;
     if (trimmed) {
       try {
@@ -51,13 +53,19 @@ export const VisionSettings: React.FC = () => {
         console.error("Failed to detect mmproj:", error);
       }
     }
-    const patch =
-      detectedMmproj !== null
-        ? { model_path: trimmed, mmproj_path: detectedMmproj }
-        : { model_path: trimmed };
-    const ok = await update(patch);
+    if (gen !== modelCommitGenRef.current) {
+      return;
+    }
+    const ok = await update({
+      model_path: trimmed,
+      mmproj_path: detectedMmproj ?? "",
+    });
     if (!ok) {
-      setModelDraft(current.model_path);
+      const latest = useVisionStore.getState().settings;
+      if (latest) {
+        setModelDraft(latest.model_path);
+        setMmprojDraft(latest.mmproj_path);
+      }
     }
   };
 
@@ -69,7 +77,10 @@ export const VisionSettings: React.FC = () => {
     }
     const ok = await update({ mmproj_path: trimmed });
     if (!ok) {
-      setMmprojDraft(current.mmproj_path);
+      const latest = useVisionStore.getState().settings;
+      if (latest) {
+        setMmprojDraft(latest.mmproj_path);
+      }
     }
   };
 
@@ -135,6 +146,10 @@ export const VisionSettings: React.FC = () => {
     }));
   }, [current.parallel_slots]);
 
+  if (!settings) {
+    return null;
+  }
+
   return (
     <SettingsGroup
       title={t("visionSettings.title")}
@@ -167,7 +182,11 @@ export const VisionSettings: React.FC = () => {
           {current.model_path && (
             <Button
               variant="secondary"
-              onClick={() => void update({ model_path: "", mmproj_path: "" })}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                modelCommitGenRef.current += 1;
+                void update({ model_path: "", mmproj_path: "" });
+              }}
             >
               {t("visionSettings.clear")}
             </Button>
@@ -202,6 +221,7 @@ export const VisionSettings: React.FC = () => {
           {current.mmproj_path && (
             <Button
               variant="secondary"
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => void update({ mmproj_path: "" })}
             >
               {t("visionSettings.clear")}

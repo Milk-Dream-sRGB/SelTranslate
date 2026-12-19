@@ -42,6 +42,8 @@ struct ApiChatResponse {
 #[derive(Debug, Deserialize)]
 struct ApiChoice {
     message: ApiMessage,
+    #[serde(default)]
+    finish_reason: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -173,6 +175,57 @@ fn strip_json_fence(raw: &str) -> &str {
     trimmed
 }
 
+fn parse_chat_response(
+    text: &str,
+    json_schema: Option<&Value>,
+) -> Result<VisionResponse, String> {
+    let parsed_api: ApiChatResponse = serde_json::from_str(text)
+        .map_err(|e| format!("Failed to parse llama-server response JSON: {e}"))?;
+
+    let choice = parsed_api
+        .choices
+        .into_iter()
+        .next()
+        .ok_or_else(|| "llama-server returned no choices in Vision response".to_string())?;
+
+    if choice.finish_reason.as_deref() == Some("length") {
+        return Err(
+            "Vision response was truncated (finish_reason=length); increase --max-tokens"
+                .to_string(),
+        );
+    }
+
+    let raw_text = choice
+        .message
+        .content
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+
+    if raw_text.is_empty() {
+        return Err("llama-server returned an empty Vision response".to_string());
+    }
+
+    let parsed = if json_schema.is_some() {
+        let candidate = strip_json_fence(&raw_text);
+        let value = serde_json::from_str::<Value>(candidate)
+            .map_err(|e| format!("Model response is not valid JSON for requested schema: {e}"))?;
+        Some(value)
+    } else {
+        let candidate = strip_json_fence(&raw_text);
+        serde_json::from_str::<Value>(candidate)
+            .ok()
+            .filter(|v| v.is_object() || v.is_array())
+    };
+
+    Ok(VisionResponse {
+        raw_text,
+        parsed,
+        prompt_tokens: parsed_api.usage.as_ref().and_then(|u| u.prompt_tokens),
+        completion_tokens: parsed_api.usage.as_ref().and_then(|u| u.completion_tokens),
+    })
+}
+
 /// Send one multimodal chat completion request to `llama-server`.
 pub async fn send_vision_request(
     client: &reqwest::Client,
@@ -202,36 +255,7 @@ pub async fn send_vision_request(
         return Err(format!("llama-server returned HTTP {status}: {snippet}"));
     }
 
-    let parsed_api: ApiChatResponse = serde_json::from_str(&text)
-        .map_err(|e| format!("Failed to parse llama-server response JSON: {e}"))?;
-
-    let raw_text = parsed_api
-        .choices
-        .into_iter()
-        .next()
-        .and_then(|c| c.message.content)
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-
-    let parsed = if req.json_schema.is_some() {
-        let candidate = strip_json_fence(&raw_text);
-        let value = serde_json::from_str::<Value>(candidate)
-            .map_err(|e| format!("Model response is not valid JSON for requested schema: {e}"))?;
-        Some(value)
-    } else {
-        let candidate = strip_json_fence(&raw_text);
-        serde_json::from_str::<Value>(candidate)
-            .ok()
-            .filter(|v| v.is_object() || v.is_array())
-    };
-
-    Ok(VisionResponse {
-        raw_text,
-        parsed,
-        prompt_tokens: parsed_api.usage.as_ref().and_then(|u| u.prompt_tokens),
-        completion_tokens: parsed_api.usage.as_ref().and_then(|u| u.completion_tokens),
-    })
+    parse_chat_response(&text, req.json_schema.as_ref())
 }
 
 #[cfg(test)]
@@ -291,5 +315,26 @@ mod tests {
     fn strips_markdown_json_fence() {
         assert_eq!(strip_json_fence("```json\n{\"a\":1}\n```"), "{\"a\":1}");
         assert_eq!(strip_json_fence("  {\"a\":1}  "), "{\"a\":1}");
+    }
+
+    #[test]
+    fn parse_chat_response_rejects_empty_and_truncated() {
+        assert!(parse_chat_response(r#"{"choices":[]}"#, None).is_err());
+        assert!(
+            parse_chat_response(r#"{"choices":[{"message":{"content":""}}]}"#, None).is_err()
+        );
+        assert!(
+            parse_chat_response(
+                r#"{"choices":[{"message":{"content":"partial"},"finish_reason":"length"}]}"#,
+                None
+            )
+            .is_err()
+        );
+        let ok = parse_chat_response(
+            r#"{"choices":[{"message":{"content":"A photo of a cat."},"finish_reason":"stop"}]}"#,
+            None,
+        )
+        .unwrap();
+        assert_eq!(ok.raw_text, "A photo of a cat.");
     }
 }
