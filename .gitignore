@@ -45,3 +45,12 @@ result
 
 # Python bytecode (scripts/)
 __pycache__/
+
+# Local roadmap & secrets hardening (SelTranslate)
+docs/ROADMAP.md
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.pfx
